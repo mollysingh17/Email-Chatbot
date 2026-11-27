@@ -1,9 +1,10 @@
+import os
 import re
 import html
 import json
 import ollama
 
-MODEL = "llama3.2:3b"
+MODEL = os.getenv("TRACKER_MODEL", "llama3.2:3b")
 
 CATEGORIES = ["application_received", "rejection", "next_round", "assessment",
               "offer", "job_alert", "not_job"]
