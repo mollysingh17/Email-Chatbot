@@ -1,3 +1,4 @@
 ollama
 imap-tools
 python-dotenvnotion-client
+pytest

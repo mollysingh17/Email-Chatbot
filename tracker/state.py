@@ -1,0 +1,93 @@
+import sqlite3
+from datetime import datetime
+
+DB_PATH = "state.db"
+
+
+def connect():
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS processed (
+            message_id TEXT PRIMARY KEY,
+            processed_at TEXT,
+            subject TEXT,
+            category TEXT,
+            action TEXT,
+            reason TEXT
+        );
+        CREATE TABLE IF NOT EXISTS proposals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT,
+            message_id TEXT,
+            page_id TEXT,
+            company TEXT,
+            role TEXT,
+            current_status TEXT,
+            new_status TEXT,
+            reason TEXT,
+            subject TEXT,
+            evidence TEXT,
+            email_date TEXT,
+            outcome TEXT DEFAULT 'pending'
+        );
+        CREATE TABLE IF NOT EXISTS changes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            changed_at TEXT,
+            page_id TEXT,
+            company TEXT,
+            old_status TEXT,
+            new_status TEXT,
+            source TEXT,
+            message_id TEXT
+        );
+    """)
+    return db
+
+
+def now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def already_processed(db, message_id):
+    return db.execute("SELECT 1 FROM processed WHERE message_id = ?", (message_id,)).fetchone() is not None
+
+
+def mark_processed(db, message_id, subject, category, action, reason):
+    db.execute("INSERT OR REPLACE INTO processed VALUES (?, ?, ?, ?, ?, ?)",
+               (message_id, now(), subject, category, action, reason))
+    db.commit()
+
+
+def add_proposal(db, message_id, page_id, company, role, current_status, new_status,
+                 reason, subject, evidence, email_date):
+    duplicate = db.execute(
+        "SELECT 1 FROM proposals WHERE outcome = 'pending' AND new_status IS ? "
+        "AND (page_id = ? OR (page_id IS NULL AND ? IS NULL AND lower(company) = lower(?)))",
+        (new_status, page_id, page_id, company)).fetchone()
+    if duplicate:
+        return False
+    db.execute(
+        "INSERT INTO proposals (created_at, message_id, page_id, company, role, current_status, "
+        "new_status, reason, subject, evidence, email_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (now(), message_id, page_id, company, role, current_status, new_status,
+         reason, subject, evidence, email_date))
+    db.commit()
+    return True
+
+
+def pending_proposals(db):
+    return db.execute("SELECT * FROM proposals WHERE outcome = 'pending' ORDER BY id").fetchall()
+
+
+def resolve_proposal(db, proposal_id, outcome):
+    db.execute("UPDATE proposals SET outcome = ? WHERE id = ?", (outcome, proposal_id))
+    db.commit()
+
+
+def log_change(db, page_id, company, old_status, new_status, source, message_id):
+    db.execute(
+        "INSERT INTO changes (changed_at, page_id, company, old_status, new_status, source, message_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (now(), page_id, company, old_status, new_status, source, message_id))
+    db.commit()

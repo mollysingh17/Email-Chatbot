@@ -60,3 +60,17 @@ def update_status(page_id, new_status):
     if new_status not in status_options():
         raise ValueError(f"'{new_status}' is not a Status option in Notion")
     notion.pages.update(page_id=page_id, properties={"Status": {"select": {"name": new_status}}})
+
+
+def create_application(company, role, status, date_applied=None):
+    if status not in status_options():
+        raise ValueError(f"'{status}' is not a Status option in Notion")
+    properties = {
+        "Company Name": {"title": [{"text": {"content": company}}]},
+        "Role / Position": {"rich_text": [{"text": {"content": role}}]},
+        "Status": {"select": {"name": status}},
+    }
+    if date_applied:
+        properties["Date Applied"] = {"date": {"start": date_applied}}
+    notion.pages.create(parent={"type": "data_source_id", "data_source_id": get_data_source_id()},
+                        properties=properties)
