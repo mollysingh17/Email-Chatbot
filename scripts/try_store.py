@@ -1,4 +1,4 @@
-from notion_store import list_applications, status_options, update_status
+from tracker.notion_store import list_applications, status_options, update_status
 
 print("Status options:", status_options())
 
