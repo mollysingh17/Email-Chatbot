@@ -1,4 +1,4 @@
-# Email Assistant Chatbot
+# Email Agent
 A set of tools that help me manage my Gmail. Each tool lives in its own folder and shares the same Gmail login.
 Runs locally on Ollama models
 
