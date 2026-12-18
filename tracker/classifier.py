@@ -2,9 +2,11 @@ import os
 import re
 import html
 import json
-import ollama
+from dotenv import load_dotenv
 
-MODEL = os.getenv("TRACKER_MODEL", "llama3.2:3b")
+load_dotenv()
+
+MODEL = os.getenv("TRACKER_MODEL", "claude-haiku-5-5")
 
 CATEGORIES = ["application_received", "rejection", "next_round", "assessment",
               "offer", "job_alert", "not_job"]
@@ -19,6 +21,7 @@ SCHEMA = {
         "confidence": {"type": "number"},
     },
     "required": ["category", "company", "role", "evidence", "confidence"],
+    "additionalProperties": False,
 }
 
 INSTRUCTIONS = """You read one email and decide whether it is an update about a job application the reader already submitted.
@@ -39,6 +42,10 @@ confidence: a number from 0 to 1 for how sure you are.
 """
 
 
+def uses_claude():
+    return MODEL.startswith("claude")
+
+
 def normalize(text):
     return re.sub(r"\s+", " ", text or "").strip().lower()
 
@@ -50,19 +57,44 @@ def clean_text(text):
     return re.sub(r"\s+", " ", text).strip()[:3000]
 
 
-def classify(email):
-    body = clean_text(email["body"])
-    prompt = (INSTRUCTIONS
-              + "\nFrom: " + email["sender"]
-              + "\nSubject: " + email["subject"]
-              + "\n\n" + body)
+def ask_ollama(email_text):
+    import ollama
     response = ollama.chat(
         model=MODEL,
-        messages=[{"role": "user", "content": prompt}],
+        messages=[{"role": "user", "content": INSTRUCTIONS + "\n" + email_text}],
         format=SCHEMA,
         options={"temperature": 0},
     )
-    result = json.loads(response.message.content)
+    return json.loads(response.message.content)
+
+
+_client = None
+
+
+def ask_claude(email_text):
+    global _client
+    import anthropic
+    if _client is None:
+        _client = anthropic.Anthropic()
+    response = _client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        system=INSTRUCTIONS,
+        messages=[{"role": "user", "content": email_text}],
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+    )
+    if response.stop_reason != "end_turn":
+        raise RuntimeError(f"Claude stopped early ({response.stop_reason})")
+    text = next(b.text for b in response.content if b.type == "text")
+    return json.loads(text)
+
+
+def classify(email):
+    body = clean_text(email["body"])
+    email_text = ("From: " + email["sender"]
+                  + "\nSubject: " + email["subject"]
+                  + "\n\n" + body)
+    result = ask_claude(email_text) if uses_claude() else ask_ollama(email_text)
     source = normalize(email["subject"] + " " + body)
     evidence = normalize(result["evidence"])
     result["evidence_found"] = bool(evidence) and evidence in source

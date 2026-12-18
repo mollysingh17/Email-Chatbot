@@ -1,5 +1,7 @@
 venv/
+.venv/
 .env
-__pycache__/evals/
+__pycache__/
 evals/
 state.db
+logs/

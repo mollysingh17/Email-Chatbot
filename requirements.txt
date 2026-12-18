@@ -1,4 +1,6 @@
+anthropic
 ollama
 imap-tools
-python-dotenvnotion-client
+python-dotenv
+notion-client
 pytest

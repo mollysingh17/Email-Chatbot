@@ -1,15 +1,17 @@
 import argparse
-import ollama
 from tracker import state
 from tracker.fetcher import fetch_recent_emails
 from tracker.triage import might_be_application_update
-from tracker.classifier import classify, MODEL
+from tracker.classifier import classify, MODEL, uses_claude
 from tracker.matcher import find_row
 from tracker.policy import decide
 from tracker.notion_store import list_applications, update_status
 
 
-def check_ollama():
+def check_model():
+    if uses_claude():
+        return
+    import ollama
     try:
         ollama.list()
     except Exception:
@@ -22,7 +24,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    check_ollama()
+    check_model()
     db = state.connect()
     apps = list_applications()
     emails = fetch_recent_emails(days=args.days)
