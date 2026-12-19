@@ -1,0 +1,183 @@
+[title]
+ignore = [
+  'member of technical staff', 'mission manager',
+]
+drop_always = [
+  '\bsenior\b', '\bsr\b\.?', '\bstaff\b', '\bprincipal\b', '\bmanager\b', '\bdirector\b',
+  '\bhead of\b', '\bvp\b', '\bvice president\b', '\biii\b', '\biv\b', '\blead\b', '\bleader\b',
+  '\bchief\b', '\bdistinguished\b', '\bavp\b', '\bcto\b',
+  'ts/sci', '\bpolygraph\b', 'active (secret|top secret|ts)', 'clearance required',
+  '\bios\b', '\bandroid\b', 'mobile (engineer|developer)',
+]
+drop_job = [
+  'help ?desk', '\bit support\b', '\bit systems\b', '\bit operations\b', '\btechnician\b',
+  'desktop support', '\btech(nical)? support\b', 'support (engineer|specialist|agent)',
+  'sales engineer', '\bqa\b', 'quality assurance', 'quality engineer', 'developer (relations|advocate)',
+  '(mechanical|electrical|structural|manufacturing|industrialization) engineer', '\bchip\b',
+  '\bav (engineer|operations|production)', 'account executive', '\brecruit',
+  '\binvestigator\b', '\bconsultant\b', '\bstrategist\b', '\brepresentative\b', '\bdesigner\b',
+  'market research', 'business partner', 'mobility partner', '\bwriter\b', '\bcopywriter\b',
+  '\bproducer\b', '\bcoordinator\b', '\badvisor\b', '\badmin\b', '\bassistant\b', '\bcounsel\b',
+  '\battorney\b', '\bparalegal\b', '\baccountant\b', 'pre-?sales', '\bsourcer\b',
+]
+drop_function = [
+  '\bsales\b', 'business development', 'talent acquisition', '(?<!emerging )\btalent\b', '\blegal\b',
+  '\baccounting\b', '\btax\b', '\bpayroll\b', '\bmarketing\b', '\bcommunications\b', 'public relations',
+  '\bpeople (partner|operations)\b', 'human resources', '\bbenefits\b', '\badministrative\b',
+  '\bfacilities\b', '\bprocurement\b', 'customer (experience|success)', 'product design\b',
+  'graphic design', 'product manager', 'program manager', 'product management',
+  '\btreasury\b', '\bfx\b', 'risk management', '\bfinance\b', 'fp&a', '\bcontroller(ship)?\b',
+  '\baudit', 'investor relations', '\bcompliance\b', '\bpolicy\b', '\bgtm\b', 'go[ -]to[ -]market',
+  '\bdeal\b', '\bcontracts?\b', '\brenewals\b', 'strategy (&|and) op', '\bs&o\b',
+  'business operations', 'data center', 'facility security', '\binsurance\b', '\bsox\b',
+  'accounts receivable', 'external affairs', '\bl&d\b', '\bspecialist\b',
+]
+tech_nouns = [
+  '\bengineer', '\bdeveloper\b', '\bscientist\b', '\barchitect\b', '\bprogrammer\b',
+]
+intern = [
+  '\bintern(ship)?s?\b', '\bco-?op\b',
+]
+grad = [
+  'new grad', 'recent grad', 'graduate', 'university',
+]
+unsure = [
+  '\barchitect\b', 'solutions? engineer', 'front[ -]?end', '\banalyst\b',
+]
+roles = [
+  'software (engineer|developer|engineering)', '\bswe\b', 'back[ -]?end', 'full[ -]?stack',
+  '(ai|ml|llm|agents?|agentic) engineer', 'machine learning (engineer|infrastructure)',
+  'forward[ -]deployed', 'deployment engineer', '(product|growth|red team) engineer',
+  'data (infra(structure)? )?engineer', 'devops', 'agentops',
+  '(infrastructure|infra|platform|reliability|distributed systems|production|performance|security|automation) engineer\b',
+  'quant(itative)? developer', 'member of technical staff', 'research engineer', '\bdeveloper\b',
+]
+flag = [
+  '\bii\b', '\b2\b',
+]
+programs = [
+  'development program', 'rotational', 'emerging talent', 'early career', 'fellows?(hip)?\b', 'residency',
+]
+early = [
+  'new grad', 'early career', 'entry[ -]level', '\bjunior\b', '\bassociate\b', 'rotational',
+  'emerging talent', 'development program', 'university', 'graduate', '\bi\b', '\b1\b',
+]
+
+[foreign]
+patterns = [
+  'canada', '\bcan\b', 'toronto', 'vancouver(?!,? ?wa)', 'montr[eé]al', 'ottawa', 'calgary', 'ontario',
+  'british columbia', 'alberta', 'quebec', '\btor\b', '\buk\b', 'united kingdom', 'london(?!,? ?(ky|oh|ct))',
+  'england', 'scotland', 'edinburgh', 'manchester(?!,? ?nh)', 'ireland', 'dublin(?!,? ?(ca|oh))', '\bie\b',
+  'germany', 'berlin', 'munich', 'm[uü]nchen', 'hamburg', 'frankfurt', 'hesse', 'baden', 'france', 'paris(?!,? ?tx)',
+  'netherlands', 'amsterdam', 'belgium', 'brussels', 'luxembourg', 'switzerland', 'z[uü]rich', '\bch\b',
+  'geneva', 'austria', 'vienna(?!,? ?va)', 'italy', 'milan', 'rome', 'spain', 'madrid', 'barcelona',
+  'portugal', 'lisbon', 'denmark', 'copenhagen', 'aarhus', 'sweden', 'stockholm', '\bswe\b', 'norway',
+  'oslo', 'finland', 'helsinki', 'estonia', 'tallinn', 'latvia', 'lithuania', 'vilnius', 'poland',
+  'warsaw', 'krak[oó]w', 'czech', 'prague', 'romania', 'bucharest', 'serbia', 'belgrade', 'croatia',
+  'slovenia', 'ljubljana', 'hungary', 'budapest', 'greece', 'athens(?!,? ?ga)', 'turkey', 'istanbul',
+  'israel', 'tel aviv', 'herzliya', 'emea', 'europe', 'apac', 'latam', 'india', 'bangalore', 'bengaluru',
+  'hyderabad', 'mumbai', 'delhi', 'pune', 'chennai', 'gurgaon', 'gurugram', 'noida', 'singapore',
+  'japan', 'tokyo', 'osaka', 'korea', 'seoul', 'china', 'beijing', 'shanghai', 'shenzhen', 'hong kong',
+  'taiwan', 'taipei', 'philippines', 'manila', 'vietnam', 'thailand', 'bangkok', 'malaysia',
+  'kuala lumpur', 'indonesia', 'jakarta', 'australia', 'sydney', 'melbourne', 'mebourne', 'brisbane',
+  'queensland', 'canberra', 'perth', 'new zealand', 'auckland', 'mexico', '\bcdmx\b', '\bmx\b',
+  'brazil', 's[aã]o paulo', 'argentina', 'buenos aires', 'colombia', 'bogot[aá]', 'chile', 'santiago',
+  'peru', 'costa rica', 'heredia', 'uae', 'united arab emirates', 'dubai', 'abu dhabi', 'qatar', 'doha',
+  'saudi', 'riyadh', 'kuwait', 'egypt', 'cairo', 'nigeria', 'lagos', 'kenya', 'nairobi', 'south africa',
+  'cape town', 'johannesburg',
+]
+
+[unknown]
+patterns = [
+  '^\s*(na|n/a|tbd|location|global|worldwide|amer|americas|usca)\s*$',
+]
+
+[us_words]
+patterns = [
+  '\bus\b', '\busa\b', 'united states', 'u\.s\.',
+]
+
+[[locations]]
+name = "NYC"
+rank = 1
+patterns = [
+  'new york', '\bnyc\b', 'us-ny', '^\s*ny\b', 'brooklyn', 'manhattan', 'queens', 'bronx', 'staten island',
+  'long island city', 'jersey city', 'hoboken', 'newark', 'weehawken', 'secaucus', 'fort lee',
+  'edgewater', 'harrison, nj', 'union city', 'bayonne', 'kearny', 'montclair',
+]
+
+[[locations]]
+name = "NYC commute (check)"
+rank = 2
+patterns = [
+  'princeton', 'new brunswick', 'morristown', 'parsippany', 'short hills', 'florham park',
+  'basking ridge', 'bridgewater', 'iselin', 'edison', 'woodbridge', 'red bank', 'paramus', 'mahwah',
+  'stamford', 'greenwich', 'norwalk', 'white plains', 'purchase, ny', 'tarrytown', 'yonkers',
+  'long island', 'melville', 'hauppauge', 'garden city', 'westchester', 'new jersey', '\bnj\b',
+]
+
+[[locations]]
+name = "SF Bay"
+rank = 2
+patterns = [
+  'san francisco', 'san fran', '\bsf\b', '\bssf\b', 'bay area', 'silicon valley', 'palo alto',
+  'menlo park', 'mountain view', 'sunnyvale', 'san jose', 'santa clara', 'cupertino', 'milpitas',
+  'fremont', 'los gatos', 'campbell', 'saratoga', 'los altos', 'redwood city', 'redwood shores',
+  'san mateo', 'foster city', 'burlingame', 'san bruno', 'millbrae', 'san carlos', 'belmont',
+  'brisbane, ca', 'daly city', 'oakland', 'emeryville', 'berkeley', 'alameda', 'hayward',
+  'pleasanton', 'san ramon', 'walnut creek', 'livermore', 'dublin, ca', 'newark, ca',
+]
+
+[[locations]]
+name = "SoCal"
+rank = 2
+patterns = [
+  'los angeles', '\bl\.a\.', 'santa monica', 'venice, ca', 'marina del rey', 'playa vista',
+  'culver city', 'el segundo', 'hawthorne', 'manhattan beach', 'torrance', 'long beach', 'pasadena',
+  'burbank', 'glendale, ca', 'irvine', 'costa mesa', 'newport beach', 'orange county', 'anaheim',
+  'san diego', 'la jolla', 'sorrento', 'carlsbad', 'del mar', 'oceanside',
+]
+
+[[locations]]
+name = "DC area"
+rank = 2
+patterns = [
+  'washington,? d\.?c', 'washington d\.?c', '\bd\.?c\.?\b', 'district of columbia', 'dmv',
+  'northern virginia', '\bnova\b', '(?<!west )virginia', 'arlington', 'crystal city', 'rosslyn',
+  'ballston', 'alexandria', 'falls church', 'mclean', 'tysons', 'vienna,? va', 'reston', 'herndon',
+  'chantilly', 'dulles', 'sterling', 'ashburn', 'leesburg', 'fairfax', 'manassas', 'springfield, va',
+  'centreville', 'quantico', 'maryland', 'bethesda', 'rockville', 'gaithersburg', 'germantown',
+  'silver spring', 'college park', 'greenbelt', 'laurel', 'columbia, md', 'fort meade', 'ft\.? meade',
+  'annapolis', 'hanover, md', 'linthicum', 'baltimore', ',\s*(?-i:MD|DC)\b',
+]
+
+[[locations]]
+name = "Remote US"
+rank = 3
+patterns = [
+  '\bremote\b', 'north america', 'united states', '\busa?\b', 'u\.s\.', 'us-remote', 'remote-us',
+  'anywhere in the us', 'nationwide', 'east coast', 'west coast', 'northeast', 'southwest',
+  'midwest', 'central - united', 'southeast',
+]
+
+[[locations]]
+name = "Other US"
+rank = 4
+patterns = [
+  ',\s*(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NM|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b',
+  'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
+  'florida', 'georgia', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky',
+  'louisiana', 'maine', 'massachusetts', 'michigan', 'minnesota', 'mississippi', 'missouri',
+  'montana', 'nebraska', 'nevada', 'new hampshire', 'new mexico', 'north carolina', 'north dakota',
+  'ohio', 'oklahoma', 'oregon', 'pennsylvania', 'rhode island', 'south carolina', 'south dakota',
+  'tennessee', 'texas', 'utah', 'vermont', 'washington', 'west virginia', 'wisconsin', 'wyoming',
+  'boston', 'cambridge', 'somerville', 'chicago', '\bchi\b', 'seattle', '\bsea\b', 'bellevue',
+  'redmond', 'kirkland', 'austin', 'dallas', 'plano', 'irving', 'houston', 'san antonio', 'denver',
+  'boulder', 'colorado springs', 'atlanta', '\batl\b', 'raleigh', 'durham', 'research triangle',
+  'charlotte', 'nashville', 'pittsburgh', 'philadelphia', 'columbus', 'cleveland', 'cincinnati',
+  'detroit', 'ann arbor', 'minneapolis', 'st\.? louis', 'kansas city', 'omaha', 'salt lake', 'lehi',
+  'provo', 'phoenix', 'scottsdale', 'tempe', 'las vegas', 'portland', 'sacramento', 'honolulu',
+  'kitsap', 'miami', 'tampa', 'orlando', 'jacksonville', 'richmond', 'norfolk', 'huntsville',
+  'albuquerque', 'madison', 'indianapolis', 'buffalo', 'rochester', 'hartford', 'new haven',
+  'providence', 'fayetteville',
+]

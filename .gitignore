@@ -5,3 +5,6 @@ __pycache__/
 evals/
 state.db
 logs/
+jobs.db
+
+review.txt

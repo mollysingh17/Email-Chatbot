@@ -4,3 +4,4 @@ imap-tools
 python-dotenv
 notion-client
 pytest
+requests
