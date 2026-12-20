@@ -1,15 +1,11 @@
 company,ats,token,tags
-Stripe,greenhouse,stripe,big
-Figma,greenhouse,figma,big
-Palantir,lever,palantir,big
-Ramp,ashby,ramp,startup
-Anthropic,greenhouse,anthropic,startup
-Databricks,greenhouse,databricks,big
-Scale AI,greenhouse,scaleai,startup
-Vercel,greenhouse,vercel,startup
-Robinhood,greenhouse,robinhood,big
-Linear,ashby,linear,startup
-Notion,ashby,notion,startup
-Visa,smartrecruiters,Visa,big
-Fidelity,workday,fmr|wd1|FidelityCareers,big
-Capital One,workday,capitalone|wd12|Capital_One,big
+Coinbase,greenhouse,coinbase,fintech
+Airbnb,greenhouse,airbnb,bigtech
+Reddit,greenhouse,reddit,bigtech
+Datadog,greenhouse,datadog,bigtech
+SpaceX,greenhouse,spacex,defense
+Anduril,greenhouse,andurilindustries,defense
+Shield AI,ashby,shield,defense
+Glean,greenhouse,gleanwork,startup
+Modal,ashby,modal,startup
+RTX,workday,globalhr|wd5|REC_RTX_Ext_Gateway,defense

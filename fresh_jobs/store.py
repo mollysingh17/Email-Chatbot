@@ -3,6 +3,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 DB_PATH = "jobs.db"
+AI_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at"]
 
 
 def now():
@@ -36,6 +37,10 @@ def connect():
             error TEXT
         );
     """)
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+    for column in AI_COLUMNS:
+        if column not in columns:
+            db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
     return db
 
 
@@ -55,7 +60,8 @@ def save_company(db, company, jobs, seen_at):
             )
         else:
             db.execute(
-                "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                """INSERT INTO jobs (ats, job_id, company, title, location, url, published, first_seen, last_seen)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (job["ats"], job["job_id"], company, title, location, job["url"],
                  job["published"], seen_at, seen_at),
             )
@@ -77,3 +83,10 @@ def save_error(db, company, error, seen_at):
         "INSERT INTO runs (ran_at, company, error) VALUES (?, ?, ?)", (seen_at, company, error)
     )
     db.commit()
+
+
+def save_verdict(db, job, verdict, reason, model):
+    db.execute(
+        "UPDATE jobs SET ai_verdict = ?, ai_reason = ?, ai_model = ?, ai_at = ? WHERE ats = ? AND job_id = ?",
+        (verdict, reason, model, now(), job["ats"], job["job_id"]),
+    )
