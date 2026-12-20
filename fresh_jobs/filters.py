@@ -3,7 +3,9 @@ import tomllib
 from pathlib import Path
 
 RULES_PATH = Path(__file__).resolve().parent.parent / "filters.toml"
+TEAM_MANAGER = re.compile(r"\bmanagers?\b", re.I)
 STATE_CODE = re.compile(r"[A-Z]{2}")
+REMOTE_WORD = re.compile(r"\bremote\b", re.I)
 SPLIT_LOCATIONS = re.compile(r"[;\u2022|/]|\bor\b|\band\b", re.I)
 
 
@@ -37,6 +39,9 @@ def check_title(rules, title):
     cleaned = title
     for pattern in t["ignore"]:
         cleaned = pattern.sub(" ", cleaned)
+    head, comma, rest = cleaned.partition(",")
+    if comma and first_hit(t["roles"], head):
+        cleaned = head + comma + TEAM_MANAGER.sub(" ", rest)
     hit = first_hit(t["drop_always"], cleaned) or first_hit(t["drop_job"], cleaned)
     if hit:
         return "drop", f"title: {hit}"
@@ -74,6 +79,11 @@ def match_area(rules, text):
     return None
 
 
+def is_bare_remote(rules, segment):
+    rest = REMOTE_WORD.sub(" ", segment).strip(" -:,()")
+    return bool(rest) and match_area(rules, rest) is None and not first_hit(rules["us_words"], segment)
+
+
 def check_location(rules, location):
     location = (location or "").strip()
     if not location or first_hit(rules["unknown"], location):
@@ -81,7 +91,11 @@ def check_location(rules, location):
     best = None
     saw_foreign = False
     for segment in SPLIT_LOCATIONS.split(location):
-        foreign = bool(first_hit(rules["foreign"], segment)) and not first_hit(rules["us_states"], segment)
+        foreign = (
+            bool(first_hit(rules["foreign"], segment))
+            and not first_hit(rules["us_states"], segment)
+            and not first_hit(rules["us_words"], segment)
+        )
         if foreign:
             saw_foreign = True
         pieces = [p.strip() for p in segment.split(",")]
@@ -99,8 +113,12 @@ def check_location(rules, location):
                 found = area
         if found is None and not foreign and first_hit(rules["us_words"], segment):
             found = ("Remote US", 3)
+        if found and found[0] == "Remote US" and is_bare_remote(rules, segment):
+            found = ("Remote, place unclear", 3.5)
         if found and (best is None or found[1] < best[1]):
             best = found
+    if best and best[0] == "Remote, place unclear":
+        return ("Unknown", 9) if saw_foreign else ("Remote US", 3)
     if best:
         return best
     if saw_foreign:
