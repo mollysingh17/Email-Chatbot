@@ -1,23 +1,23 @@
 [title]
 ignore = [
-  'member of technical staff', 'mission manager',
+  'member of technical staff', 'mission manager', 'office of the \w+',
 ]
 drop_always = [
   '\bsenior\b', '\bsr\b\.?', '\bstaff\b', '\bprincipal\b', '\bmanagers?\b', '\bdirectors?\b',
   '\bhead of\b', '\bvp\b', '\bvice president\b', '\biii\b', '\biv\b', '\blead\b', '\bleader\b',
   '\bchief\b', '\bdistinguished\b', '\bavp\b', '\bcto\b',
   'ts/sci', '\bpolygraph\b', 'active (secret|top secret|ts)', 'clearance required',
-  '\bios\b', '\bandroid\b', 'mobile (engineer|developer)',
+  '\bios\b', '\bandroid\b', 'mobile (engineer|developer)', 'native mobile', 'react native',
 ]
 drop_job = [
   'help ?desk', '\bit support\b', '\bit systems\b', '\bit operations\b', '\btechnician\b',
-  'desktop support', '\btech(nical)? support\b', 'support (engineer|specialist|agent)',
+  'executive assistant', 'desktop support', '\btech(nical)? support\b', 'support (engineer|specialist|agent)',
   'sales engineer', '\bqa\b', 'quality assurance', 'quality engineer', 'developer (relations|advocate)',
   '(mechanical|electrical|structural|manufacturing|industrialization) engineer', '\bchip\b',
   '\bav (engineer|operations|production)', 'account executive', '\brecruit',
   '\brepresentative\b', '\bdesigner\b',
   'market research', 'business partner', 'mobility partner', '\bwriter\b', '\bcopywriter\b',
-  '\bproducer\b', '\bcoordinator\b', '\badmin\b', '\bassistant\b', '\bcounsel\b',
+  '\bproducer\b', '\badmin\b', '\bcounsel\b',
   '\battorney\b', '\bparalegal\b', '\baccountant\b', 'pre-?sales', '\bsourcer\b',
 ]
 drop_function = [
@@ -28,7 +28,7 @@ drop_function = [
   'graphic design', 'product manager', 'program manager', 'product management',
   '\btreasury\b', '\bfx\b', 'fp&a', '\bcontroller(ship)?\b', '\baudit', 'investor relations',
   '\bdeal\b', '\bcontracts?\b', '\brenewals\b', '\binsurance\b', 'accounts receivable',
-  'external affairs', '\bl&d\b',
+  'external affairs', '\bl&d\b', '\bassistant\b', '\bcoordinator\b',
 ]
 soft_drop = [
   '\bspecialist\b', '\bstrategist\b', '\bconsultant\b', '\binvestigator\b', '\badvisor\b',
@@ -54,13 +54,13 @@ unsure = [
   '\barchitect', 'solutions? engineer', 'front[ -]?end', '\banalyst\b',
 ]
 roles = [
-  'software (engineer|developer|engineering)', '\bswe\b', 'back[ -]?end', 'full[ -]?stack',
+  'software( \w+){0,2} (engineer|developer|engineering)', '(engineer|developer)\b.*\bsoftware\b', '\bswe\b', 'back[ -]?end', 'full[ -]?stack',
   '(ai|ml|llm|agents?|agentic) engineer', 'machine learning (engineer|infrastructure)',
-  'forward[ -]deployed( \w+){0,3} (engineer|developer)', '(engineer|engineering|developer)\b.*forward[ -]deployed',
-  'deployment engineer', '(product|growth|red team) engineer',
+  'forward[ -]deployed( \w+){0,3} (engineer|developer)', '(engineer|engineering|developer)\b.*forward[ -]deployed', 'deployment engineer', '(product|growth|red team) engineer',
   'data (infra(structure)? )?engineer', 'devops', 'agentops',
-  '(infrastructure|infra|platform|reliability|distributed systems|production|performance|security|automation) engineer\b',
-  'quant(itative)? developer', 'member of technical staff', 'research engineer', '\bdeveloper\b',
+  '(infrastructure|infra|platform|distributed systems|security) engineer\b', '(site|database) reliability',
+  'quant(itative)? developer', 'member of technical staff', 'research engineer',
+  '(web|app|application|applications|cloud|python|java|\.net|c\+\+|rust|golang) developer',
 ]
 flag = [
   '\bii\b', '\b2\b',
@@ -85,7 +85,7 @@ patterns = [
   'oslo', 'finland', 'helsinki', 'estonia', 'tallinn', 'latvia', 'lithuania', 'vilnius', 'poland',
   'warsaw', 'krak[oó]w', 'czech', 'prague', 'romania', 'bucharest', 'serbia', 'belgrade', 'croatia',
   'slovenia', 'ljubljana', 'hungary', 'budapest', 'greece', 'athens(?!,? ?ga)', 'turkey', 'istanbul',
-  'israel', 'tel aviv', 'herzliya', 'emea', 'europe', 'apac', 'latam', 'india', 'bangalore', 'bengaluru',
+  'israel', 'tel aviv', 'herzliya', 'emea', 'europe', 'apac', 'latam', '\bindia\b', 'bangalore', 'bengaluru',
   'hyderabad', 'mumbai', 'delhi', 'pune', 'chennai', 'gurgaon', 'gurugram', 'noida', 'singapore',
   'japan', 'tokyo', 'osaka', 'korea', 'seoul', 'china', 'beijing', 'shanghai', 'shenzhen', 'hong kong',
   'taiwan', 'taipei', 'philippines', 'manila', 'vietnam', 'thailand', 'bangkok', 'malaysia',
@@ -94,7 +94,9 @@ patterns = [
   'brazil', 's[aã]o paulo', 'argentina', 'buenos aires', 'colombia', 'bogot[aá]', 'chile', 'santiago',
   'peru', 'costa rica', 'heredia', 'uae', 'united arab emirates', 'dubai', 'abu dhabi', 'qatar', 'doha',
   'saudi', 'riyadh', 'kuwait', 'egypt', 'cairo', 'nigeria', 'lagos', 'kenya', 'nairobi', 'south africa',
-  'cape town', 'johannesburg',
+  'cape town', 'johannesburg', 'ukraine', 'wales', 'bali', 'pakistan', 'bangladesh', 'sri lanka',
+  'nepal', 'morocco', 'ghana', 'uganda', 'rwanda', 'ethiopia', 'bulgaria', 'slovakia', 'iceland',
+  'cyprus', 'malta', 'guatemala', 'panama', 'uruguay', 'montevideo', 'ecuador', 'venezuela',
 ]
 
 [unknown]
@@ -105,6 +107,18 @@ patterns = [
 [us_words]
 patterns = [
   '\bus\b', '\busa\b', 'united states', 'u\.s\.',
+]
+
+[us_states]
+patterns = [
+  ',\s*(?-i:AL|AK|AZ|AR|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b',
+  'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
+  'florida', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky', 'louisiana',
+  'maine', 'maryland', 'massachusetts', 'michigan', 'minnesota', 'mississippi', 'missouri',
+  'montana', 'nebraska', 'nevada', 'new hampshire', 'new jersey', 'new mexico', 'new york',
+  'north carolina', 'north dakota', 'ohio', 'oklahoma', 'oregon', 'pennsylvania', 'rhode island',
+  'south carolina', 'south dakota', 'tennessee', 'texas', 'utah', 'vermont', 'virginia',
+  'west virginia', 'wisconsin', 'wyoming',
 ]
 
 [[locations]]
@@ -124,6 +138,8 @@ patterns = [
   'basking ridge', 'bridgewater', 'iselin', 'edison', 'woodbridge', 'red bank', 'paramus', 'mahwah',
   'stamford', 'greenwich', 'norwalk', 'white plains', 'purchase, ny', 'tarrytown', 'yonkers',
   'long island', 'melville', 'hauppauge', 'garden city', 'westchester', 'new jersey', '\bnj\b',
+  'massapequa', 'huntington station', 'hicksville', 'great neck', 'mineola', 'port washington',
+  'bethpage', 'farmingdale', 'new rochelle', 'scarsdale', 'mount vernon, ny', 'rye, ny', 'armonk',
 ]
 
 [[locations]]
@@ -145,7 +161,14 @@ patterns = [
   'los angeles', '\bl\.a\.', 'santa monica', 'venice, ca', 'marina del rey', 'playa vista',
   'culver city', 'el segundo', 'hawthorne', 'manhattan beach', 'torrance', 'long beach', 'pasadena',
   'burbank', 'glendale, ca', 'irvine', 'costa mesa', 'newport beach', 'orange county', 'anaheim',
-  'san diego', 'la jolla', 'sorrento', 'carlsbad', 'del mar', 'oceanside',
+  'san diego', 'la jolla', 'sorrento', 'carlsbad', 'del mar', 'oceanside', 'santa ana', 'tustin',
+  'foothill ranch', 'lake forest', 'mission viejo', 'aliso viejo', 'laguna', 'san clemente',
+  'huntington beach', 'fountain valley', 'garden grove', 'fullerton', '\bbrea\b', 'orange, ca',
+  'gardena', 'redondo beach', 'hermosa beach', 'inglewood', 'carson, ca', 'downey', 'cerritos',
+  'hollywood, ca', 'west hollywood', 'beverly hills', 'sherman oaks', 'van nuys', 'woodland hills', 'calabasas',
+  'chatsworth', 'northridge', 'santa clarita', 'valencia, ca', 'thousand oaks', 'westlake village',
+  'simi valley', 'camarillo', 'oxnard', 'ventura', 'point mugu', 'port hueneme', 'poway',
+  'escondido', 'chula vista', 'san marcos', 'rancho bernardo', 'coronado', 'point loma',
 ]
 
 [[locations]]
@@ -165,7 +188,7 @@ patterns = [
 name = "Remote US"
 rank = 3
 patterns = [
-  '\bremote\b', 'north america', 'united states', '\busa?\b', 'u\.s\.', 'us-remote', 'remote-us',
+  '\bremote\b', 'north america', 'us-remote', 'remote-us', '\bus-rem\b',
   'anywhere in the us', 'nationwide', 'east coast', 'west coast', 'northeast', 'southwest',
   'midwest', 'central - united', 'southeast',
 ]
@@ -174,7 +197,7 @@ patterns = [
 name = "Other US"
 rank = 4
 patterns = [
-  ',\s*(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NM|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b',
+  ',\s*(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b',
   'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
   'florida', 'georgia', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky',
   'louisiana', 'maine', 'massachusetts', 'michigan', 'minnesota', 'mississippi', 'missouri',

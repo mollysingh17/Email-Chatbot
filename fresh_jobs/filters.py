@@ -3,6 +3,7 @@ import tomllib
 from pathlib import Path
 
 RULES_PATH = Path(__file__).resolve().parent.parent / "filters.toml"
+STATE_CODE = re.compile(r"[A-Z]{2}")
 SPLIT_LOCATIONS = re.compile(r"[;\u2022|/]|\bor\b|\band\b", re.I)
 
 
@@ -18,6 +19,7 @@ def load_rules(path=RULES_PATH):
         "foreign": compile_all(raw["foreign"]["patterns"]),
         "unknown": compile_all(raw["unknown"]["patterns"]),
         "us_words": compile_all(raw["us_words"]["patterns"]),
+        "us_states": compile_all(raw["us_states"]["patterns"]),
         "locations": [(t["name"], t["rank"], compile_all(t["patterns"])) for t in raw["locations"]],
     }
 
@@ -77,19 +79,33 @@ def check_location(rules, location):
     if not location or first_hit(rules["unknown"], location):
         return "Unknown", 9
     best = None
+    saw_foreign = False
     for segment in SPLIT_LOCATIONS.split(location):
-        foreign = bool(first_hit(rules["foreign"], segment))
+        foreign = bool(first_hit(rules["foreign"], segment)) and not first_hit(rules["us_states"], segment)
         if foreign:
-            pieces = [p for p in segment.split(",") if not first_hit(rules["foreign"], p)]
-        else:
-            pieces = [segment]
-        for piece in pieces:
-            area = match_area(rules, piece.strip())
-            if area and foreign and area[0] == "Remote US" and not first_hit(rules["us_words"], piece):
+            saw_foreign = True
+        pieces = [p.strip() for p in segment.split(",")]
+        candidates = [] if foreign else [segment]
+        for index, piece in enumerate(pieces):
+            if first_hit(rules["foreign"], piece) or (index > 0 and STATE_CODE.fullmatch(piece)):
                 continue
-            if area and (best is None or area[1] < best[1]):
-                best = area
-    return best or ("Outside US", None)
+            candidates.append(piece)
+        found = None
+        for candidate in candidates:
+            area = match_area(rules, candidate)
+            if area and foreign and area[0] == "Remote US" and not first_hit(rules["us_words"], candidate):
+                continue
+            if area and (found is None or area[1] < found[1]):
+                found = area
+        if found is None and not foreign and first_hit(rules["us_words"], segment):
+            found = ("Remote US", 3)
+        if found and (best is None or found[1] < best[1]):
+            best = found
+    if best:
+        return best
+    if saw_foreign:
+        return "Outside US", None
+    return "Unknown", 9
 
 
 def classify(rules, job):
