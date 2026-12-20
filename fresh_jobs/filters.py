@@ -45,8 +45,12 @@ def check_title(rules, title):
     is_role = bool(first_hit(t["roles"], title))
     is_program = bool(first_hit(t["programs"], title))
     is_tech = bool(first_hit(t["tech_nouns"], cleaned))
+    is_techish = is_tech or bool(first_hit(t["tech_words"], cleaned))
     hit = first_hit(t["drop_function"], cleaned)
     if hit and not (is_role or is_program or is_tech):
+        return "drop", f"title: {hit}"
+    hit = first_hit(t["soft_drop"], cleaned)
+    if hit and not (is_role or is_program or is_techish):
         return "drop", f"title: {hit}"
     hit = first_hit(t["unsure"], cleaned)
     if hit:
@@ -94,6 +98,8 @@ def classify(rules, job):
     if verdict != "drop":
         if rank is None:
             verdict, reason = "drop", "outside US"
+        elif area == "Unknown" and verdict == "keep":
+            verdict, reason = "flag", "location unknown, check posting"
         elif rank >= 4 and verdict == "keep":
             verdict, reason = "flag", f"{area}, strong fit only"
     early = bool(first_hit(rules["title"]["early"], job["title"]))

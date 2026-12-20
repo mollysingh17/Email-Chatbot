@@ -3,7 +3,7 @@ ignore = [
   'member of technical staff', 'mission manager',
 ]
 drop_always = [
-  '\bsenior\b', '\bsr\b\.?', '\bstaff\b', '\bprincipal\b', '\bmanager\b', '\bdirector\b',
+  '\bsenior\b', '\bsr\b\.?', '\bstaff\b', '\bprincipal\b', '\bmanagers?\b', '\bdirectors?\b',
   '\bhead of\b', '\bvp\b', '\bvice president\b', '\biii\b', '\biv\b', '\blead\b', '\bleader\b',
   '\bchief\b', '\bdistinguished\b', '\bavp\b', '\bcto\b',
   'ts/sci', '\bpolygraph\b', 'active (secret|top secret|ts)', 'clearance required',
@@ -15,9 +15,9 @@ drop_job = [
   'sales engineer', '\bqa\b', 'quality assurance', 'quality engineer', 'developer (relations|advocate)',
   '(mechanical|electrical|structural|manufacturing|industrialization) engineer', '\bchip\b',
   '\bav (engineer|operations|production)', 'account executive', '\brecruit',
-  '\binvestigator\b', '\bconsultant\b', '\bstrategist\b', '\brepresentative\b', '\bdesigner\b',
+  '\brepresentative\b', '\bdesigner\b',
   'market research', 'business partner', 'mobility partner', '\bwriter\b', '\bcopywriter\b',
-  '\bproducer\b', '\bcoordinator\b', '\badvisor\b', '\badmin\b', '\bassistant\b', '\bcounsel\b',
+  '\bproducer\b', '\bcoordinator\b', '\badmin\b', '\bassistant\b', '\bcounsel\b',
   '\battorney\b', '\bparalegal\b', '\baccountant\b', 'pre-?sales', '\bsourcer\b',
 ]
 drop_function = [
@@ -26,14 +26,23 @@ drop_function = [
   '\bpeople (partner|operations)\b', 'human resources', '\bbenefits\b', '\badministrative\b',
   '\bfacilities\b', '\bprocurement\b', 'customer (experience|success)', 'product design\b',
   'graphic design', 'product manager', 'program manager', 'product management',
-  '\btreasury\b', '\bfx\b', 'risk management', '\bfinance\b', 'fp&a', '\bcontroller(ship)?\b',
-  '\baudit', 'investor relations', '\bcompliance\b', '\bpolicy\b', '\bgtm\b', 'go[ -]to[ -]market',
-  '\bdeal\b', '\bcontracts?\b', '\brenewals\b', 'strategy (&|and) op', '\bs&o\b',
-  'business operations', 'data center', 'facility security', '\binsurance\b', '\bsox\b',
-  'accounts receivable', 'external affairs', '\bl&d\b', '\bspecialist\b',
+  '\btreasury\b', '\bfx\b', 'fp&a', '\bcontroller(ship)?\b', '\baudit', 'investor relations',
+  '\bdeal\b', '\bcontracts?\b', '\brenewals\b', '\binsurance\b', 'accounts receivable',
+  'external affairs', '\bl&d\b',
+]
+soft_drop = [
+  '\bspecialist\b', '\bstrategist\b', '\bconsultant\b', '\binvestigator\b', '\badvisor\b',
+  '\bfinance\b', 'risk management', '\bcompliance\b', '\bpolicy\b', '\bgtm\b', 'go[ -]to[ -]market',
+  'strategy (&|and) op', '\bs&o\b', 'business operations', 'data center', 'facility security', '\bsox\b',
 ]
 tech_nouns = [
-  '\bengineer', '\bdeveloper\b', '\bscientist\b', '\barchitect\b', '\bprogrammer\b',
+  '\bengineer', '\bdeveloper\b', '\bscientist\b', '\barchitect', '\bprogrammer\b',
+  'forward[ -]deployed', 'site reliability',
+]
+tech_words = [
+  '\btechnical\b', '\btech\b', 'software', '\bdata\b(?! cent)', '\bai\b', '\bml\b', 'machine learning',
+  '\bllm', '\bagent', 'deploy', 'infrastructure', '\binfra\b', 'platform', '\bsystems?\b',
+  'automation', 'security', 'cyber', '\bcloud\b', '\bapi\b', 'analytics',
 ]
 intern = [
   '\bintern(ship)?s?\b', '\bco-?op\b',
@@ -42,12 +51,13 @@ grad = [
   'new grad', 'recent grad', 'graduate', 'university',
 ]
 unsure = [
-  '\barchitect\b', 'solutions? engineer', 'front[ -]?end', '\banalyst\b',
+  '\barchitect', 'solutions? engineer', 'front[ -]?end', '\banalyst\b',
 ]
 roles = [
   'software (engineer|developer|engineering)', '\bswe\b', 'back[ -]?end', 'full[ -]?stack',
   '(ai|ml|llm|agents?|agentic) engineer', 'machine learning (engineer|infrastructure)',
-  'forward[ -]deployed', 'deployment engineer', '(product|growth|red team) engineer',
+  'forward[ -]deployed( \w+){0,3} (engineer|developer)', '(engineer|engineering|developer)\b.*forward[ -]deployed',
+  'deployment engineer', '(product|growth|red team) engineer',
   'data (infra(structure)? )?engineer', 'devops', 'agentops',
   '(infrastructure|infra|platform|reliability|distributed systems|production|performance|security|automation) engineer\b',
   'quant(itative)? developer', 'member of technical staff', 'research engineer', '\bdeveloper\b',
