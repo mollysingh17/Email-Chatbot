@@ -4,7 +4,9 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from fresh_jobs.boards import fetch_company, load_watchlist
-from fresh_jobs.filters import WORKDAY_ADDRESS, classify, load_rules, tidy_place
+from fresh_jobs.descriptions import describe
+from fresh_jobs.filters import WORKDAY_ADDRESS, tidy_place
+from fresh_jobs.picks import checked_jobs, final_picks
 from fresh_jobs.sorter import sort_flags
 from fresh_jobs.store import connect, now, save_company, save_error
 
@@ -27,22 +29,6 @@ def sync():
     print(f"\nTotal: {total_open} open, {total_new} new, {total_closed} closed since last sync")
 
 
-def first_syncs(db):
-    rows = db.execute("SELECT company, MIN(first_seen) AS first FROM jobs GROUP BY company")
-    return {row["company"]: row["first"][:10] for row in rows}
-
-
-def job_date(job, first_sync):
-    if job["published"]:
-        return job["published"][:10], job["published"][:10]
-    if job["posted_note"]:
-        return "", job["posted_note"]
-    seen = job["first_seen"][:10]
-    if seen > first_sync.get(job["company"], seen):
-        return seen, f"seen {seen}"
-    return "", "no date"
-
-
 def line(job):
     c = job["check"]
     early = " [early]" if c["early"] else ""
@@ -54,14 +40,7 @@ def line(job):
 
 def review():
     db = connect()
-    rules = load_rules()
-    watched = {row["company"] for row in load_watchlist()}
-    rows = db.execute("SELECT * FROM jobs WHERE closed_at IS NULL")
-    jobs = [dict(row) for row in rows if row["company"] in watched]
-    first_sync = first_syncs(db)
-    for job in jobs:
-        job["check"] = classify(rules, job)
-        job["date_key"], job["date_label"] = job_date(job, first_sync)
+    jobs = checked_jobs(db)
     jobs.sort(key=lambda j: j["date_key"], reverse=True)
     jobs.sort(key=lambda j: (j["check"]["rank"], not j["check"]["early"]))
     for job in jobs:
@@ -106,26 +85,8 @@ def new():
     cutoff, label = parse_since(sys.argv)
     cutoff_day = cutoff.date().isoformat()
     db = connect()
-    rules = load_rules()
-    watched = {row["company"] for row in load_watchlist()}
-    rows = db.execute("SELECT * FROM jobs WHERE closed_at IS NULL")
-    jobs = [dict(row) for row in rows if row["company"] in watched]
-    first_sync = first_syncs(db)
-    picks = []
-    waiting = 0
-    for job in jobs:
-        check = classify(rules, job)
-        if check["verdict"] == "drop":
-            continue
-        if check["verdict"] == "flag" and job["ai_verdict"] != "keep":
-            if job["ai_verdict"] is None:
-                waiting += 1
-            continue
-        date_key, date_label = job_date(job, first_sync)
-        if not date_key or date_key < cutoff_day:
-            continue
-        job["check"], job["date_key"], job["date_label"] = check, date_key, date_label
-        picks.append(job)
+    picks, waiting = final_picks(db)
+    picks = [j for j in picks if j["date_key"] and j["date_key"] >= cutoff_day]
     picks.sort(key=lambda j: j["date_key"], reverse=True)
     picks.sort(key=lambda j: AREA_ORDER.index(j["check"]["area"]) if j["check"]["area"] in AREA_ORDER else 99)
     print(f"{len(picks)} new jobs in the last {label}")
@@ -141,7 +102,7 @@ def new():
         print(f"\n{waiting} jobs still need the AI, run: python -m fresh_jobs sort")
 
 
-COMMANDS = {"sync": sync, "sort": sort_flags, "review": review, "new": new}
+COMMANDS = {"sync": sync, "sort": sort_flags, "review": review, "new": new, "describe": describe}
 
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""

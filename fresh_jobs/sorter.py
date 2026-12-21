@@ -5,8 +5,7 @@ import sys
 import anthropic
 from dotenv import load_dotenv
 
-from fresh_jobs.boards import load_watchlist
-from fresh_jobs.filters import classify, load_rules
+from fresh_jobs.picks import checked_jobs
 from fresh_jobs.store import connect, save_verdict
 
 load_dotenv()
@@ -45,6 +44,8 @@ You only see the title, not the job description. A later step reads the descript
 - drop: only when the title by itself makes it clear this is not a fit.
 
 Things a title cannot tell you are not reasons to drop: how sales-heavy or customer-facing the job is, how senior it is, or what degree it needs. For example, a solutions architect, solutions engineer, applied AI architect or research scientist title stays in unless the title itself says sales, pre-sales, or a non-computer field.
+
+Words like Fellow, Associate, Junior, I or 1 in a title usually mark an early-career role or program, not a senior one.
 
 Similar titles get the same answer. Decide the role type once and apply it to every title of that type in the list.
 
@@ -97,18 +98,7 @@ def ask_claude(batch):
 
 
 def flagged_jobs(db):
-    rules = load_rules()
-    watched = {row["company"] for row in load_watchlist()}
-    rows = db.execute("SELECT * FROM jobs WHERE closed_at IS NULL AND ai_verdict IS NULL")
-    jobs = []
-    for row in rows:
-        if row["company"] not in watched:
-            continue
-        job = dict(row)
-        job["check"] = classify(rules, job)
-        if job["check"]["verdict"] == "flag":
-            jobs.append(job)
-    return jobs
+    return [j for j in checked_jobs(db) if j["check"]["verdict"] == "flag" and j["ai_verdict"] is None]
 
 
 def group_by_title(jobs):
@@ -127,6 +117,14 @@ def sort_flags():
         db.execute("UPDATE jobs SET ai_verdict = NULL, ai_reason = NULL, ai_model = NULL, ai_at = NULL")
         db.commit()
         print("Cleared all old AI verdicts")
+    if "--redo-title" in sys.argv and sys.argv.index("--redo-title") + 1 < len(sys.argv):
+        word = sys.argv[sys.argv.index("--redo-title") + 1]
+        cleared = db.execute(
+            "UPDATE jobs SET ai_verdict = NULL, ai_reason = NULL, ai_model = NULL, ai_at = NULL WHERE lower(title) LIKE ?",
+            (f"%{word.lower()}%",),
+        ).rowcount
+        db.commit()
+        print(f"Cleared old AI verdicts for {cleared} jobs with '{word}' in the title")
     jobs = flagged_jobs(db)
     titles = group_by_title(jobs)
     print(f"{len(jobs)} flagged jobs not judged yet ({len(titles)} different titles), using {MODEL}")

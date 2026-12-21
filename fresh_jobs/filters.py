@@ -13,11 +13,12 @@ STATE_CODE = re.compile(r"[A-Z]{2}")
 REMOTE_WORD = re.compile(r"\bremote\b", re.I)
 WORKDAY_PLACE = re.compile(r"^\s*([A-Z]{2})-([A-Z0-9]{2,3})-([^,\-]+)(?:-[^,]*)?$")
 WORKDAY_ADDRESS = re.compile(r"\s*~[^;]*")
+WORKDAY_STATE_PLACE = re.compile(r"^\s*United States(?: of America)?\s*-\s*([A-Za-z .]+?)\s*-\s*(.+)$", re.I)
 STREET = re.compile(r"^\s*\d+\s.*?\b(st|street|ave|avenue|blvd|rd|road|way|dr|drive|pkwy|parkway|ln|lane|pl|place|ct|court|hwy|highway)\b\.?", re.I)
 TRAILING_STATE = re.compile(r"[\s,]+([A-Z]{2})\s*$")
 HUBS = [
     ("NYC", 1, 40.7128, -74.0060, 15),
-    ("NYC commute (check)", 2, 40.7128, -74.0060, 20),
+    ("NYC commute (check)", 2, 40.7128, -74.0060, 25),
     ("SF Bay", 2, 37.7749, -122.4194, 35),
     ("SF Bay", 2, 37.3382, -121.8863, 25),
     ("SoCal", 2, 34.0522, -118.2437, 40),
@@ -97,7 +98,19 @@ def match_area(rules, text):
     return None
 
 
+@lru_cache(maxsize=1)
+def state_codes():
+    return {plain(state["name"]): code for code, state in geonamescache.GeonamesCache().get_us_states().items()}
+
+
+def short_state(piece):
+    return state_codes().get(plain(piece), piece)
+
+
 def tidy_place(segment):
+    match = WORKDAY_STATE_PLACE.match(segment)
+    if match and plain(match.group(1)) in state_codes():
+        return f"{match.group(2).strip()}, {short_state(match.group(1))}"
     match = WORKDAY_PLACE.match(segment)
     if not match:
         return segment

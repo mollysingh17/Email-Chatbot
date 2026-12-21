@@ -7,6 +7,7 @@ drop_always = [
   '\bhead of\b', '\bvp\b', '\bvice president\b', '\biii\b', '\biv\b', '\blead\b', '\bleader\b',
   '\bchief\b', '\bdistinguished\b', '\bavp\b', '\bcto\b', '(engineer|developer|scientist|analyst|researcher)\s*[,-]?\s*(3|4|5|6)\b',
   'ts/sci', '\bpolygraph\b', 'active (secret|top secret|ts)', 'clearance required',
+  '(?<!level [12] or )(?<![12] or )(?<![12]/)\blevel\s*[3-6]\b', '\bexpert\b', '\bsme\b', '\b(smts|lmts|pmts)\b',
   '\bios\b', '\bandroid\b', 'mobile (engineer|developer)', 'native mobile', 'react native',
 ]
 drop_job = [
@@ -17,7 +18,10 @@ drop_job = [
   '\bav (engineer|operations|production)', 'account executive', '\brecruit',
   '\brepresentative\b', '\bdesigner\b',
   'market research', 'business partner', 'mobility partner', '\bwriter\b', '\bcopywriter\b',
-  '\bproducer\b', '\badmin\b', '\bcounsel\b',
+  '\bproducer\b', '\badmin\b', 'system(s)? administrator', '\bsysadmin', 'network administrator',
+  '\bisso\b', '\bissm\b', 'information systems? security (officer|manager)', 'field service (engineer|rep|technician)', '\bcounsel\b',
+  'test engineer', '\btester\b', '\bsdet\b', 'engineer in test', '\badministrator\b', '^\s*network (engineer|architect)\b(?!.*\b(automation|software|cloud|data|ai|ml|devops|platform|security)\b)',
+  'telecommunications engineer', 'firewall engineer',
   '\battorney\b', '\bparalegal\b', '\baccountant\b', 'pre-?sales', '\bsourcer\b',
   '\bmachinist', '\bassembler', '\bwelder', '\bmechanic\b', '\binspector\b', '\bcustodian',
   '\bambassador\b', '\bteller\b', '\bcashier', '\boperator\b', '\bpainter\b',
@@ -51,7 +55,7 @@ intern = [
   '\bintern(ship)?s?\b', '\bco-?op\b',
 ]
 grad = [
-  'new grad', 'recent grad', 'graduate', 'university',
+  'new grad', 'recent grad',
 ]
 unsure = [
   '\barchitect', 'solutions? engineer', 'front[ -]?end', '\banalyst\b',
@@ -134,7 +138,7 @@ patterns = [
 name = "NYC"
 rank = 1
 patterns = [
-  'new york', '\bnyc\b', 'us-ny', '^\s*ny\b', 'brooklyn', 'manhattan', 'queens', 'bronx', 'staten island',
+  'new york', '\bnyc\b', 'us-ny', '^\s*ny\b', 'brooklyn', 'manhattan(?! beach)', 'queens', 'bronx', 'staten island',
   'long island city', 'jersey city', 'hoboken', 'newark', 'weehawken', 'secaucus', 'fort lee',
   'edgewater', 'harrison, nj', 'union city', 'bayonne', 'kearny', 'montclair',
 ]
@@ -186,7 +190,7 @@ patterns = [
   'chantilly', 'dulles', 'sterling', 'ashburn', 'leesburg', 'fairfax', 'manassas', 'springfield, va',
   'centreville', 'quantico', 'maryland', 'bethesda', 'rockville', 'gaithersburg', 'germantown',
   'silver spring', 'college park', 'greenbelt', 'laurel', 'columbia, md', 'fort meade', 'ft\.? meade',
-  'annapolis', 'hanover, md', 'linthicum', 'baltimore', ',\s*(?-i:MD|DC)\b',
+  'annapolis', 'hanover, md', 'linthicum', 'baltimore', ',\s*(?-i:DC)\b', 'fort (george g\.? )?meade',
 ]
 
 [[locations]]
@@ -202,7 +206,7 @@ patterns = [
 name = "Other US"
 rank = 4
 patterns = [
-  ',\s*(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR)\b',
+  ',\s*(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR)\b',
   '\s(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR)\s*$',
   'new england', 'new jersey', 'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
   'florida', 'georgia', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky',

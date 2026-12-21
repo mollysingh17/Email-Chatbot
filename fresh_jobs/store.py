@@ -3,7 +3,8 @@ import sqlite3
 from datetime import datetime, timezone
 
 DB_PATH = "jobs.db"
-EXTRA_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at", "posted_note"]
+EXTRA_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at", "posted_note", "description", "description_at",
+                 "desc_verdict", "desc_reason", "desc_facts", "desc_model", "desc_at"]
 
 
 def now():
@@ -97,4 +98,19 @@ def save_verdict(db, job, verdict, reason, model):
     db.execute(
         "UPDATE jobs SET ai_verdict = ?, ai_reason = ?, ai_model = ?, ai_at = ? WHERE ats = ? AND job_id = ?",
         (verdict, reason, model, now(), job["ats"], job["job_id"]),
+    )
+
+
+def save_description(db, job, text):
+    db.execute(
+        "UPDATE jobs SET description = ?, description_at = ? WHERE ats = ? AND job_id = ?",
+        (text, now(), job["ats"], job["job_id"]),
+    )
+
+
+def save_judgment(db, job, verdict, reason, facts, model):
+    db.execute(
+        """UPDATE jobs SET desc_verdict = ?, desc_reason = ?, desc_facts = ?, desc_model = ?, desc_at = ?
+           WHERE ats = ? AND job_id = ?""",
+        (verdict, reason, facts, model, now(), job["ats"], job["job_id"]),
     )

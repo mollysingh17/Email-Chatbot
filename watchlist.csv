@@ -1,4 +1,53 @@
 company,ats,token,tags
+Stripe,greenhouse,stripe,big
+Figma,greenhouse,figma,big
+Dataiku,greenhouse,dataiku,mid
+Palantir,lever,palantir,big
+Ramp,ashby,ramp,startup
+Coinbase,greenhouse,coinbase,big
+Airbnb,greenhouse,airbnb,big
+Reddit,greenhouse,reddit,big
+Datadog,greenhouse,datadog,big
+SpaceX,greenhouse,spacex,defense
+Anduril,greenhouse,andurilindustries,defense
+Shield AI,ashby,shield,defense
+Glean,greenhouse,gleanwork,startup
+Modal,ashby,modal,startup
+MongoDB,greenhouse,mongodb,big
+Squarespace,greenhouse,squarespace,mid
+Duolingo,greenhouse,duolingo,mid
+Instacart,greenhouse,instacart,big
+OpenAI,ashby,openai,ai
+Perplexity,ashby,perplexity,ai
+Cohere,ashby,cohere,ai
+Hudson River Trading,greenhouse,wehrtyou,quant
+Pinterest,greenhouse,pinterest,big
+Lyft,greenhouse,lyft,big
+Dropbox,greenhouse,dropbox,big
+Discord,greenhouse,discord,mid
+Affirm,greenhouse,affirm,mid
+Samsara,greenhouse,samsara,mid
+Verkada,greenhouse,verkada,mid
+Harvey,ashby,harvey,ai
+Vanta,ashby,vanta,startup
+DRW,greenhouse,drweng,quant
+Oscar Health,greenhouse,oscar,mid
 RTX,workday,globalhr|wd5|REC_RTX_Ext_Gateway,defense
 Capital One,workday,capitalone|wd12|Capital_One,bank
 Fidelity,workday,fmr|wd1|FidelityCareers,bank
+Databricks,greenhouse,databricks,big
+Robinhood,greenhouse,robinhood,big
+Scale AI,greenhouse,scaleai,ai
+Anthropic,greenhouse,anthropic,ai
+Cloudflare,greenhouse,cloudflare,big
+Twilio,greenhouse,twilio,big
+Waymo,greenhouse,waymo,big
+Roblox,greenhouse,roblox,big
+Notion,ashby,notion,mid
+Northrop Grumman,workday,ngc|wd1|Northrop_Grumman_External_Site,defense
+Boeing,workday,boeing|wd1|EXTERNAL_CAREERS,defense
+Leidos,workday,leidos|wd5|External,defense
+GDIT,workday,gdit|wd5|External_Career_Site,defense
+Booz Allen,workday,bah|wd1|BAH_Jobs,defense
+NVIDIA,workday,nvidia|wd5|NVIDIAExternalCareerSite,big
+Salesforce,workday,salesforce|wd12|External_Career_Site,big
