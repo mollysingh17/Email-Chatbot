@@ -1,11 +1,29 @@
+import math
 import re
 import tomllib
+import unicodedata
+from functools import lru_cache
 from pathlib import Path
+
+import geonamescache
 
 RULES_PATH = Path(__file__).resolve().parent.parent / "filters.toml"
 TEAM_MANAGER = re.compile(r"\bmanagers?\b", re.I)
 STATE_CODE = re.compile(r"[A-Z]{2}")
 REMOTE_WORD = re.compile(r"\bremote\b", re.I)
+WORKDAY_PLACE = re.compile(r"^\s*([A-Z]{2})-([A-Z0-9]{2,3})-([^,\-]+)(?:-[^,]*)?$")
+WORKDAY_ADDRESS = re.compile(r"\s*~[^;]*")
+STREET = re.compile(r"^\s*\d+\s.*?\b(st|street|ave|avenue|blvd|rd|road|way|dr|drive|pkwy|parkway|ln|lane|pl|place|ct|court|hwy|highway)\b\.?", re.I)
+TRAILING_STATE = re.compile(r"[\s,]+([A-Z]{2})\s*$")
+HUBS = [
+    ("NYC", 1, 40.7128, -74.0060, 15),
+    ("NYC commute (check)", 2, 40.7128, -74.0060, 20),
+    ("SF Bay", 2, 37.7749, -122.4194, 35),
+    ("SF Bay", 2, 37.3382, -121.8863, 25),
+    ("SoCal", 2, 34.0522, -118.2437, 40),
+    ("SoCal", 2, 32.7157, -117.1611, 40),
+    ("DC area", 2, 38.9072, -77.0369, 40),
+]
 SPLIT_LOCATIONS = re.compile(r"[;\u2022|/]|\bor\b|\band\b", re.I)
 
 
@@ -79,18 +97,83 @@ def match_area(rules, text):
     return None
 
 
+def tidy_place(segment):
+    match = WORKDAY_PLACE.match(segment)
+    if not match:
+        return segment
+    country, state, city = match.groups()
+    if country == "XX":
+        return "Undisclosed"
+    city = city.strip().title()
+    if country == "US":
+        return f"{city}, {state}"
+    return f"{city}, abroad ({country})"
+
+
+def plain(text):
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower().strip()
+
+
+@lru_cache(maxsize=1)
+def city_index():
+    index = {}
+    for city in geonamescache.GeonamesCache(min_city_population=5000).get_cities().values():
+        name = plain(city["name"])
+        if name:
+            index.setdefault(name, []).append(city)
+    return index
+
+
+def miles(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = map(math.radians, (lat1, lon1, lat2, lon2))
+    a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 3959 * 2 * math.asin(math.sqrt(a))
+
+
+@lru_cache(maxsize=1)
+def state_names():
+    return {plain(state["name"]) for state in geonamescache.GeonamesCache().get_us_states().values()}
+
+
+def lookup_place(segment):
+    match = TRAILING_STATE.search(segment)
+    state = match.group(1) if match else None
+    name = plain((segment[:match.start()] if match else segment).split(",")[0])
+    if len(name) < 3 or name in state_names():
+        return None
+    cities = city_index().get(name, [])
+    if state:
+        cities = [c for c in cities if c["countrycode"] == "US" and c["admin1code"] == state]
+    if not cities:
+        return None
+    us_cities = [c for c in cities if c["countrycode"] == "US"]
+    biggest = max(cities, key=lambda c: c["population"])
+    if not us_cities or biggest["population"] >= 10 * max(c["population"] for c in us_cities):
+        return "Outside US", None
+    city = max(us_cities, key=lambda c: c["population"])
+    for area, rank, lat, lon, radius in HUBS:
+        if miles(city["latitude"], city["longitude"], lat, lon) <= radius:
+            return area, rank
+    return "Other US", 4
+
+
 def is_bare_remote(rules, segment):
     rest = REMOTE_WORD.sub(" ", segment).strip(" -:,()")
     return bool(rest) and match_area(rules, rest) is None and not first_hit(rules["us_words"], segment)
 
 
 def check_location(rules, location):
-    location = (location or "").strip()
+    location = WORKDAY_ADDRESS.sub("", location or "").strip()
     if not location or first_hit(rules["unknown"], location):
         return "Unknown", 9
     best = None
     saw_foreign = False
     for segment in SPLIT_LOCATIONS.split(location):
+        segment = tidy_place(segment.strip())
+        pieces = [STREET.sub("", p).strip() for p in segment.split(",")]
+        segment = ", ".join(p for p in pieces if p)
+        if not segment:
+            continue
         foreign = (
             bool(first_hit(rules["foreign"], segment))
             and not first_hit(rules["us_states"], segment)
@@ -113,6 +196,17 @@ def check_location(rules, location):
                 found = area
         if found is None and not foreign and first_hit(rules["us_words"], segment):
             found = ("Remote US", 3)
+        if found and found[0] == "Remote US" and not first_hit(rules["us_words"], segment):
+            place = lookup_place(REMOTE_WORD.sub(" ", segment).strip(" -:,()"))
+            if place and place[1] is None:
+                found = None
+                saw_foreign = True
+        if not foreign and (found is None or found[1] >= 4):
+            place = lookup_place(segment)
+            if place and place[1] is None and found is None:
+                saw_foreign = True
+            elif place and place[1] is not None and (found is None or place[1] < found[1]):
+                found = place
         if found and found[0] == "Remote US" and is_bare_remote(rules, segment):
             found = ("Remote, place unclear", 3.5)
         if found and (best is None or found[1] < best[1]):

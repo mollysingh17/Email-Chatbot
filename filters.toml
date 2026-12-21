@@ -5,7 +5,7 @@ ignore = [
 drop_always = [
   '\bsenior\b', '\bsr\b\.?', '\bstaff\b', '\bprincipal\b', '\bmanagers?\b', '\bdirectors?\b',
   '\bhead of\b', '\bvp\b', '\bvice president\b', '\biii\b', '\biv\b', '\blead\b', '\bleader\b',
-  '\bchief\b', '\bdistinguished\b', '\bavp\b', '\bcto\b', '(engineer|developer|scientist|analyst),? (3|4|5|6)\b',
+  '\bchief\b', '\bdistinguished\b', '\bavp\b', '\bcto\b', '(engineer|developer|scientist|analyst|researcher)\s*[,-]?\s*(3|4|5|6)\b',
   'ts/sci', '\bpolygraph\b', 'active (secret|top secret|ts)', 'clearance required',
   '\bios\b', '\bandroid\b', 'mobile (engineer|developer)', 'native mobile', 'react native',
 ]
@@ -19,6 +19,8 @@ drop_job = [
   'market research', 'business partner', 'mobility partner', '\bwriter\b', '\bcopywriter\b',
   '\bproducer\b', '\badmin\b', '\bcounsel\b',
   '\battorney\b', '\bparalegal\b', '\baccountant\b', 'pre-?sales', '\bsourcer\b',
+  '\bmachinist', '\bassembler', '\bwelder', '\bmechanic\b', '\binspector\b', '\bcustodian',
+  '\bambassador\b', '\bteller\b', '\bcashier', '\boperator\b', '\bpainter\b',
 ]
 drop_function = [
   '\bsales\b', 'business development', 'talent acquisition', '(?<!emerging )\btalent\b', '\blegal\b',
@@ -29,6 +31,7 @@ drop_function = [
   '\btreasury\b', '\bfx\b', 'fp&a', '\bcontroller(ship)?\b', '\baudit', 'investor relations',
   '\bdeal\b', '\bcontracts?\b', '\brenewals\b', '\binsurance\b', 'accounts receivable',
   'external affairs', '\bl&d\b', '\bassistant\b', '\bcoordinator\b', '\bchip\b',
+  '\b(1st|2nd|3rd|4th|5th|first|second|third|night|swing|weekend|day) shift', '\bassembly\b', '\bfoundry\b',
 ]
 soft_drop = [
   '\bspecialist\b', '\bstrategist\b', '\bconsultant\b', '\binvestigator\b', '\badvisor\b',
@@ -98,7 +101,10 @@ patterns = [
   'nepal', 'morocco', 'ghana', 'uganda', 'rwanda', 'ethiopia', 'bulgaria', 'slovakia', 'iceland',
   'cyprus', 'malta', 'guatemala', 'panama', 'uruguay', 'montevideo', 'ecuador', 'venezuela',
   'middle east', 'great britain', 'cork(?!,? ?ny)', 'aveiro', 'porto\b', 'manitoba', 'nova scotia',
+  'abroad \(', ',\s*eng\b', 'muntinlupa', 'alabang',
   'edmonton', 'winnipeg', 'halifax', 'mississauga', 'saskatchewan', 'kitchener',
+  '(?<!new )\b\w+shire\b', 'essex', '\bfife\b', 'lothian', '\bdevon\b', 'wokingham', 'surrey',
+  'sussex', 'cornwall', '\bgbr\b', 'jeddah',
 ]
 
 [unknown]
@@ -113,7 +119,8 @@ patterns = [
 
 [us_states]
 patterns = [
-  ',\s*(?-i:AL|AK|AZ|AR|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b',
+  ',\s*(?-i:AL|AK|AZ|AR|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR)\b',
+  '\s(?-i:AL|AK|AZ|AR|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR)\s*$',
   'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
   'florida', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky', 'louisiana',
   'maine', 'maryland', 'massachusetts', 'michigan', 'minnesota', 'mississippi', 'missouri',
@@ -136,12 +143,8 @@ patterns = [
 name = "NYC commute (check)"
 rank = 2
 patterns = [
-  'princeton', 'new brunswick', 'morristown', 'parsippany', 'short hills', 'florham park',
-  'basking ridge', 'bridgewater', 'iselin', 'edison', 'woodbridge', 'red bank', 'paramus', 'mahwah',
-  'stamford', 'greenwich', 'norwalk', 'white plains', 'purchase, ny', 'tarrytown', 'yonkers',
-  'long island', 'melville', 'hauppauge', 'garden city', 'westchester', 'new jersey', '\bnj\b',
-  'massapequa', 'huntington station', 'hicksville', 'great neck', 'mineola', 'port washington',
-  'bethpage', 'farmingdale', 'new rochelle', 'scarsdale', 'mount vernon, ny', 'rye, ny', 'armonk',
+  'short hills', 'iselin', 'woodbridge', 'paramus', 'garden city', 'great neck', 'mineola',
+  'port washington', 'new rochelle', 'mount vernon, ny', 'yonkers', 'hackensack',
 ]
 
 [[locations]]
@@ -190,7 +193,7 @@ patterns = [
 name = "Remote US"
 rank = 3
 patterns = [
-  '\bremote\b', 'north america', 'us-remote', 'remote-us', '\bus-rem\b',
+  '\bremote\b', 'work from home', 'north america', 'us-remote', 'remote-us', '\bus-rem\b',
   'anywhere in the us', 'nationwide', 'east coast', 'west coast', 'northeast', 'southwest',
   'midwest', 'central - united', 'southeast',
 ]
@@ -199,8 +202,9 @@ patterns = [
 name = "Other US"
 rank = 4
 patterns = [
-  ',\s*(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b',
-  'new england', 'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
+  ',\s*(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR)\b',
+  '\s(?-i:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR)\s*$',
+  'new england', 'new jersey', 'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
   'florida', 'georgia', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky',
   'louisiana', 'maine', 'massachusetts', 'michigan', 'minnesota', 'mississippi', 'missouri',
   'montana', 'nebraska', 'nevada', 'new hampshire', 'new mexico', 'north carolina', 'north dakota',
