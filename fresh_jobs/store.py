@@ -75,10 +75,16 @@ def save_company(db, company, jobs, seen_at):
                  job["published"], job.get("posted_note"), seen_at, seen_at),
             )
             new += 1
-    closed = db.execute(
-        "UPDATE jobs SET closed_at = ? WHERE company = ? AND closed_at IS NULL AND last_seen < ?",
-        (seen_at, company, seen_at),
-    ).rowcount
+    previous = db.execute(
+        "SELECT MAX(ran_at) FROM runs WHERE company = ? AND error IS NULL AND ran_at < ?",
+        (company, seen_at),
+    ).fetchone()[0]
+    closed = 0
+    if previous:
+        closed = db.execute(
+            "UPDATE jobs SET closed_at = ? WHERE company = ? AND closed_at IS NULL AND last_seen < ?",
+            (seen_at, company, previous),
+        ).rowcount
     db.execute(
         "INSERT INTO runs (ran_at, company, found, new, closed) VALUES (?, ?, ?, ?, ?)",
         (seen_at, company, len(jobs), new, closed),

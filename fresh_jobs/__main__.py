@@ -1,6 +1,7 @@
 import re
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
 from fresh_jobs.boards import fetch_company, load_watchlist
@@ -11,21 +12,26 @@ from fresh_jobs.sorter import sort_flags
 from fresh_jobs.store import connect, now, save_company, save_error
 
 
+SYNC_WORKERS = 6
+
+
 def sync():
     db = connect()
     seen_at = now()
     total_open = total_new = total_closed = 0
-    for row in load_watchlist():
-        jobs, error = fetch_company(row)
-        if error:
-            save_error(db, row["company"], error, seen_at)
-            print(f"{row['company']}: ERROR {error}")
-            continue
-        new, closed = save_company(db, row["company"], jobs, seen_at)
-        total_open += len(jobs)
-        total_new += new
-        total_closed += closed
-        print(f"{row['company']}: {len(jobs)} open, {new} new, {closed} closed")
+    with ThreadPoolExecutor(SYNC_WORKERS) as pool:
+        futures = {pool.submit(fetch_company, row): row for row in load_watchlist()}
+        results = ((futures[future], *future.result()) for future in as_completed(futures))
+        for row, jobs, error in results:
+            if error:
+                save_error(db, row["company"], error, seen_at)
+                print(f"{row['company']}: ERROR {error}", flush=True)
+                continue
+            new, closed = save_company(db, row["company"], jobs, seen_at)
+            total_open += len(jobs)
+            total_new += new
+            total_closed += closed
+            print(f"{row['company']}: {len(jobs)} open, {new} new, {closed} closed", flush=True)
     print(f"\nTotal: {total_open} open, {total_new} new, {total_closed} closed since last sync")
 
 

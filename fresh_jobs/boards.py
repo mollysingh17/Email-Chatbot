@@ -1,7 +1,8 @@
 import csv
+import re
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -15,6 +16,9 @@ DELAY_SECONDS = 1.0
 WORKDAY_PAGE = 20
 WORKDAY_DELAY = 0.5
 WORKDAY_TRIES = 5
+WORKDAY_CAP = 2000
+POSTED_AGO = re.compile(r"posted (today|yesterday|(\d+) days? ago)", re.I)
+MANY_PLACES = re.compile(r"^\d+ locations?$", re.I)
 WATCHLIST = Path(__file__).resolve().parent.parent / "watchlist.csv"
 
 
@@ -71,6 +75,16 @@ def ashby_board(token):
         }
 
 
+def listed_date(posted_on):
+    match = POSTED_AGO.search(posted_on or "")
+    if not match:
+        return None
+    word = match.group(1).lower()
+    days = 0 if word == "today" else 1 if word == "yesterday" else int(match.group(2))
+    day = datetime.now(timezone.utc).date() - timedelta(days=days)
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).isoformat()
+
+
 def known_dates(ats, prefix):
     if not Path(DB_PATH).exists():
         return {}
@@ -109,22 +123,54 @@ def workday_request(session, method, url, payload=None):
     raise WorkdayError(response.status_code)
 
 
-def workday_list(session, page_url):
+def workday_pages(session, page_url, facets):
     postings = []
     offset = 0
     total = None
+    first = {}
     while total is None or offset < total:
         time.sleep(WORKDAY_DELAY)
-        payload = {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": offset, "searchText": ""}
+        payload = {"appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset, "searchText": ""}
         data = workday_request(session, "POST", page_url, payload)
         if total is None:
             total = data.get("total") or 0
+            first = data
         page = data.get("jobPostings") or []
         if not page:
             break
         postings.extend(page)
         offset += WORKDAY_PAGE
-    return postings
+    return postings, total, first.get("facets") or []
+
+
+def split_facet(facets):
+    choices = []
+    for facet in facets:
+        values = facet.get("values") or []
+        if not values or not all("id" in v and "count" in v for v in values):
+            continue
+        if max(v["count"] for v in values) < WORKDAY_CAP:
+            choices.append(facet)
+    return min(choices, key=lambda f: len(f["values"]), default=None)
+
+
+def workday_list(session, page_url):
+    company = page_url.split("/")[-3]
+    postings, total, facets = workday_pages(session, page_url, {})
+    if total != WORKDAY_CAP:
+        return postings
+    facet = split_facet(facets)
+    if facet is None:
+        last = postings[-1].get("postedOn") if postings else "nothing"
+        print(f"  {company}: list stopped at {len(postings)} jobs and can't be split, the last one says: {last}", flush=True)
+        return postings
+    found = {p.get("externalPath"): p for p in postings}
+    for value in facet["values"]:
+        part, _, _ = workday_pages(session, page_url, {facet["facetParameter"]: [value["id"]]})
+        for posting in part:
+            found.setdefault(posting.get("externalPath"), posting)
+    print(f"  {company}: list is capped at {WORKDAY_CAP}, split by {facet['facetParameter']} into {len(facet['values'])} parts, found {len(found)} jobs", flush=True)
+    return list(found.values())
 
 
 def workday_detail(session, detail_url):
@@ -153,30 +199,34 @@ def workday_board(token):
         job_id = prefix + path
         old_location, old_published = known.get(job_id, (None, None))
         too_old = "30+" in (posting.get("postedOn") or "")
+        places = posting.get("locationsText") or ""
         job = {
             "job_id": job_id,
             "title": posting.get("title"),
-            "location": old_location or posting.get("locationsText"),
+            "location": old_location or places,
             "url": f"{host}/en-US/{site}{path}",
-            "published": old_published,
+            "published": old_published or listed_date(posting.get("postedOn")),
             "posted_note": "30+ days" if too_old and old_published is None else None,
         }
         jobs.append(job)
+        needs_places = MANY_PLACES.match(job["location"] or "")
+        if too_old or (job["published"] is not None and not needs_places):
+            continue
         verdict, _ = check_title(rules, job["title"] or "")
-        if old_published is None and verdict != "drop" and not too_old:
+        if verdict != "drop":
             to_date.append((job, f"{api}{path}"))
     if to_date:
-        print(f"  getting post dates for {len(to_date)} jobs...")
+        print(f"  {tenant}: opening {len(to_date)} job pages for dates or full location lists...", flush=True)
     failed = 0
     for job, detail_url in to_date:
         location, published = workday_detail(session, detail_url)
         if location:
             job["location"] = location
-        job["published"] = published
-        if published is None:
+        job["published"] = published or job["published"]
+        if job["published"] is None:
             failed += 1
     if failed:
-        print(f"  {failed} post dates missing, the next sync will try them again")
+        print(f"  {tenant}: {failed} post dates missing, the next sync will try them again")
     return jobs
 
 
