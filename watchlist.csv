@@ -1,11 +1,4 @@
 company,ats,token,tags
-Coinbase,greenhouse,coinbase,fintech
-Airbnb,greenhouse,airbnb,bigtech
-Reddit,greenhouse,reddit,bigtech
-Datadog,greenhouse,datadog,bigtech
-SpaceX,greenhouse,spacex,defense
-Anduril,greenhouse,andurilindustries,defense
-Shield AI,ashby,shield,defense
-Glean,greenhouse,gleanwork,startup
-Modal,ashby,modal,startup
 RTX,workday,globalhr|wd5|REC_RTX_Ext_Gateway,defense
+Capital One,workday,capitalone|wd12|Capital_One,bank
+Fidelity,workday,fmr|wd1|FidelityCareers,bank
