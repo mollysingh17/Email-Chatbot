@@ -3,7 +3,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 DB_PATH = "jobs.db"
-AI_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at"]
+EXTRA_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at", "posted_note"]
 
 
 def now():
@@ -38,32 +38,40 @@ def connect():
         );
     """)
     columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
-    for column in AI_COLUMNS:
+    for column in EXTRA_COLUMNS:
         if column not in columns:
             db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
     return db
 
 
+def unescape(text):
+    text = text or ""
+    while html.unescape(text) != text:
+        text = html.unescape(text)
+    return text.strip()
+
+
 def save_company(db, company, jobs, seen_at):
     new = 0
     for job in jobs:
-        title = html.unescape(job["title"] or "").strip()
-        location = html.unescape(job["location"] or "").strip()
+        title = unescape(job["title"])
+        location = unescape(job["location"])
         exists = db.execute(
             "SELECT 1 FROM jobs WHERE ats = ? AND job_id = ?", (job["ats"], job["job_id"])
         ).fetchone()
         if exists:
             db.execute(
-                """UPDATE jobs SET title = ?, location = ?, url = ?, published = ?,
+                """UPDATE jobs SET title = ?, location = ?, url = ?, published = ?, posted_note = ?,
                    last_seen = ?, closed_at = NULL WHERE ats = ? AND job_id = ?""",
-                (title, location, job["url"], job["published"], seen_at, job["ats"], job["job_id"]),
+                (title, location, job["url"], job["published"], job.get("posted_note"), seen_at,
+                 job["ats"], job["job_id"]),
             )
         else:
             db.execute(
-                """INSERT INTO jobs (ats, job_id, company, title, location, url, published, first_seen, last_seen)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO jobs (ats, job_id, company, title, location, url, published, posted_note,
+                   first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (job["ats"], job["job_id"], company, title, location, job["url"],
-                 job["published"], seen_at, seen_at),
+                 job["published"], job.get("posted_note"), seen_at, seen_at),
             )
             new += 1
     closed = db.execute(

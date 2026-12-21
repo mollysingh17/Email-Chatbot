@@ -152,16 +152,17 @@ def workday_board(token):
         path = posting.get("externalPath") or ""
         job_id = prefix + path
         old_location, old_published = known.get(job_id, (None, None))
+        too_old = "30+" in (posting.get("postedOn") or "")
         job = {
             "job_id": job_id,
             "title": posting.get("title"),
             "location": old_location or posting.get("locationsText"),
             "url": f"{host}/en-US/{site}{path}",
             "published": old_published,
+            "posted_note": "30+ days" if too_old and old_published is None else None,
         }
         jobs.append(job)
         verdict, _ = check_title(rules, job["title"] or "")
-        too_old = "30+" in (posting.get("postedOn") or "")
         if old_published is None and verdict != "drop" and not too_old:
             to_date.append((job, f"{api}{path}"))
     if to_date:
