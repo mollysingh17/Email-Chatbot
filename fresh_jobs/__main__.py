@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from fresh_jobs.boards import fetch_company, load_watchlist
 from fresh_jobs.descriptions import describe
 from fresh_jobs.filters import WORKDAY_ADDRESS, tidy_place
+from fresh_jobs.judge import trim
 from fresh_jobs.picks import checked_jobs, final_picks
 from fresh_jobs.sorter import sort_flags
 from fresh_jobs.store import connect, now, save_company, save_error
@@ -32,6 +33,8 @@ def sync():
             total_new += new
             total_closed += closed
             print(f"{row['company']}: {len(jobs)} open, {new} new, {closed} closed", flush=True)
+            if not jobs:
+                print(f"  WARNING: {row['company']} has 0 jobs. Check the token, or the company may have no openings", flush=True)
     print(f"\nTotal: {total_open} open, {total_new} new, {total_closed} closed since last sync")
 
 
@@ -87,25 +90,58 @@ def show_place(location):
     return place if len(place) <= 70 else place[:67] + "..."
 
 
+def merge_copies(picks):
+    merged = {}
+    for job in picks:
+        key = (job["company"], job["title"], trim(job["description"]))
+        if key not in merged:
+            merged[key] = dict(job, places=[])
+        place = show_place(job["location"])
+        if place and place not in merged[key]["places"]:
+            merged[key]["places"].append(place)
+        if AREA_ORDER.index(job["check"]["area"]) < AREA_ORDER.index(merged[key]["check"]["area"]):
+            merged[key]["check"] = job["check"]
+        if job["date_key"] > merged[key]["date_key"]:
+            merged[key]["date_key"], merged[key]["date_label"] = job["date_key"], job["date_label"]
+    return list(merged.values())
+
+
+def where(job):
+    places = job["places"]
+    text = "; ".join(places[:3]) + (f" +{len(places) - 3} more" if len(places) > 3 else "")
+    return text if len(text) <= 90 else text[:87] + "..."
+
+
 def new():
     cutoff, label = parse_since(sys.argv)
     cutoff_day = cutoff.date().isoformat()
     db = connect()
     picks, waiting = final_picks(db)
-    picks = [j for j in picks if j["date_key"] and j["date_key"] >= cutoff_day]
-    picks.sort(key=lambda j: j["date_key"], reverse=True)
-    picks.sort(key=lambda j: AREA_ORDER.index(j["check"]["area"]) if j["check"]["area"] in AREA_ORDER else 99)
-    print(f"{len(picks)} new jobs in the last {label}")
+    recent = [j for j in picks if j["date_key"] and j["date_key"] >= cutoff_day]
+    no_text = sum(1 for j in recent if not j["description"])
+    unjudged = sum(1 for j in recent if j["description"] and not j["desc_verdict"])
+    keeps = [j for j in recent if j["desc_verdict"] == "keep"]
+    for job in keeps:
+        if job["check"]["area"] not in AREA_ORDER:
+            job["check"] = dict(job["check"], area="Unknown")
+    keeps = merge_copies(keeps)
+    keeps.sort(key=lambda j: j["date_key"], reverse=True)
+    keeps.sort(key=lambda j: AREA_ORDER.index(j["check"]["area"]))
+    print(f"{len(keeps)} new jobs in the last {label}")
     area = None
-    for job in picks:
+    for job in keeps:
         if job["check"]["area"] != area:
             area = job["check"]["area"]
             heading = f"{area} (strong fit only)" if area == "Other US" else area
             print(f"\n== {heading} ==")
-        print(f"{job['date_label']}  {job['company']}: {job['title']}  ({show_place(job['location'])})")
+        print(f"{job['date_label']}  {job['company']}: {job['title']}  ({where(job)})")
         print(f"            {job['url']}")
     if waiting:
-        print(f"\n{waiting} jobs still need the AI, run: python -m fresh_jobs sort")
+        print(f"\n{waiting} jobs still need the title AI, run: python -m fresh_jobs sort")
+    if no_text:
+        print(f"{no_text} jobs still need descriptions, run: python -m fresh_jobs describe")
+    if unjudged:
+        print(f"{unjudged} jobs still need the judge, run: python -m fresh_jobs.judge")
 
 
 COMMANDS = {"sync": sync, "sort": sort_flags, "review": review, "new": new, "describe": describe}

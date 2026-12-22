@@ -16,6 +16,7 @@ WORKDAY_ADDRESS = re.compile(r"\s*~[^;]*")
 WORKDAY_STATE_PLACE = re.compile(r"^\s*United States(?: of America)?\s*-\s*([A-Za-z .]+?)\s*-\s*(.+)$", re.I)
 STREET = re.compile(r"^\s*\d+\s.*?\b(st|street|ave|avenue|blvd|rd|road|way|dr|drive|pkwy|parkway|ln|lane|pl|place|ct|court|hwy|highway)\b\.?", re.I)
 TRAILING_STATE = re.compile(r"[\s,]+([A-Z]{2})\s*$")
+COUNTRY_PREFIX = re.compile(r"^\s*(USA|US|United States(?: of America)?)\s*-\s*", re.I)
 HUBS = [
     ("NYC", 1, 40.7128, -74.0060, 15),
     ("NYC commute (check)", 2, 40.7128, -74.0060, 25),
@@ -189,6 +190,8 @@ def check_location(rules, location):
     saw_foreign = False
     for segment in SPLIT_LOCATIONS.split(location):
         segment = tidy_place(segment.strip())
+        if COUNTRY_PREFIX.match(segment) and TRAILING_STATE.search(segment):
+            segment = COUNTRY_PREFIX.sub("", segment)
         pieces = [STREET.sub("", p).strip() for p in segment.split(",")]
         segment = ", ".join(p for p in pieces if p)
         if not segment:
@@ -209,6 +212,12 @@ def check_location(rules, location):
                 continue
             candidates.append(piece)
         found = None
+        state = TRAILING_STATE.search(segment)
+        if not foreign and state and state.group(1) in state_codes().values():
+            place = lookup_place(segment)
+            if place and place[1] is not None:
+                candidates = []
+                found = place
         for candidate in candidates:
             area = match_area(rules, candidate)
             if area and foreign and area[0] == "Remote US" and not first_hit(rules["us_words"], candidate):
@@ -249,7 +258,5 @@ def classify(rules, job):
             verdict, reason = "drop", "outside US"
         elif area == "Unknown" and verdict == "keep":
             verdict, reason = "flag", "location unknown, check posting"
-        elif rank >= 4 and verdict == "keep":
-            verdict, reason = "flag", f"{area}, strong fit only"
     early = bool(first_hit(rules["title"]["early"], job["title"]))
     return {"verdict": verdict, "reason": reason, "area": area, "rank": rank or 99, "early": early}
