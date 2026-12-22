@@ -2,12 +2,14 @@ import html
 import re
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from fresh_jobs.boards import WORKDAY_DELAY, get, load_watchlist, workday_request, workday_session
 from fresh_jobs.picks import final_picks
 from fresh_jobs.store import connect, save_description
 
 MAX_CHARS = 8000
+DESCRIBE_WORKERS = 6
 TAG = re.compile(r"<[^>]+>")
 BREAK = re.compile(r"<\s*(br|/p|/li|/h[1-6]|/div|/ul)\s*/?>", re.I)
 BULLET = re.compile(r"<\s*li[^>]*>", re.I)
@@ -81,6 +83,13 @@ def company_texts(ats, token, job_ids):
             yield job_id, e
 
 
+def fetch_texts(ats, token, job_ids):
+    try:
+        return list(company_texts(ats, token, job_ids)), None
+    except Exception as e:
+        return [], type(e).__name__
+
+
 def describe():
     db = connect()
     picks, waiting = final_picks(db)
@@ -94,24 +103,27 @@ def describe():
     by_company = defaultdict(list)
     for job in todo:
         by_company[job["company"]].append(job)
-    print(f"Getting descriptions for {len(todo)} jobs at {len(by_company)} companies")
+    print(f"Getting descriptions for {len(todo)} jobs at {len(by_company)} companies", flush=True)
     saved = failed = 0
-    for company, jobs in by_company.items():
-        ats, token = tokens[company]
-        lookup = {job["job_id"]: job for job in jobs}
-        got = missing = 0
-        try:
-            for job_id, text in company_texts(ats, token, list(lookup)):
+    with ThreadPoolExecutor(DESCRIBE_WORKERS) as pool:
+        futures = {}
+        for company, jobs in by_company.items():
+            ats, token = tokens[company]
+            futures[pool.submit(fetch_texts, ats, token, [job["job_id"] for job in jobs])] = (company, jobs)
+        for future in as_completed(futures):
+            company, jobs = futures[future]
+            results, error = future.result()
+            lookup = {job["job_id"]: job for job in jobs}
+            got = 0
+            for job_id, text in results:
                 if isinstance(text, Exception) or not text:
-                    missing += 1
                     continue
                 save_description(db, lookup[job_id], text)
                 got += 1
-        except Exception as e:
-            print(f"  {company}: ERROR {type(e).__name__}")
+            db.commit()
             missing = len(jobs) - got
-        db.commit()
-        saved += got
-        failed += missing
-        print(f"  {company}: {got} saved" + (f", {missing} failed" if missing else ""))
+            saved += got
+            failed += missing
+            note = f" (ERROR {error})" if error else ""
+            print(f"  {company}: {got} saved" + (f", {missing} failed" if missing else "") + note, flush=True)
     print(f"Done: {saved} saved" + (f", {failed} failed (the next run tries them again)" if failed else ""))
