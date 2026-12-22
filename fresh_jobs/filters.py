@@ -144,6 +144,12 @@ def miles(lat1, lon1, lat2, lon2):
 
 
 @lru_cache(maxsize=1)
+def country_names():
+    names = {plain(c["name"]) for c in geonamescache.GeonamesCache().get_countries().values()}
+    return (names | {"uk"}) - {"united states"}
+
+
+@lru_cache(maxsize=1)
 def state_names():
     return {plain(state["name"]) for state in geonamescache.GeonamesCache().get_us_states().values()}
 
@@ -196,6 +202,8 @@ def check_location(rules, location):
             saw_foreign = True
         pieces = [p.strip() for p in segment.split(",")]
         candidates = [] if foreign else [segment]
+        if foreign and any(plain(p) in country_names() for p in pieces):
+            pieces = []
         for index, piece in enumerate(pieces):
             if first_hit(rules["foreign"], piece) or (index > 0 and STATE_CODE.fullmatch(piece)):
                 continue

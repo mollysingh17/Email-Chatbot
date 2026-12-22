@@ -217,14 +217,14 @@ def client():
     return _client
 
 
-def request_params(job):
+def request_params(job, effort=EFFORT):
     posting = f"Company: {job['company']}\nTitle: {job['title']}\n\n{trim(job['description'])}"
     return {
         "model": MODEL,
         "max_tokens": 4000,
         "system": [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
         "messages": [{"role": "user", "content": posting}],
-        "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
+        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
     }
 
 
@@ -235,9 +235,40 @@ def read_facts(message):
     return json.loads(text)
 
 
-def ask_claude(job):
-    response = client().messages.create(**request_params(job))
+def ask_claude(job, effort=EFFORT):
+    response = client().messages.create(**request_params(job, effort))
     return read_facts(response), response.usage
+
+
+INTERN_WORD = re.compile(r"\bintern|\bco-?op\b|summer", re.I)
+GRAD_WORD = re.compile(r"new (college )?grad|recent grad|early career|graduate program|university grad", re.I)
+ENTRY_WORD = re.compile(r"(?i:\bjunior\b|\bjr\b|\bassociate\b|\bentry\b|new (college )?grad)|\b(I|II|1|2)\b")
+SOFT_DROPS = ("internship", "experienced role")
+
+
+def contradicts_title(title, reason):
+    if reason == "internship":
+        return bool(GRAD_WORD.search(title)) and not INTERN_WORD.search(title)
+    if reason.startswith("experienced role"):
+        return bool(ENTRY_WORD.search(title))
+    return False
+
+
+def needs_second_look(facts, job):
+    verdict, reason = decide(facts, job["description"])
+    if verdict != "drop" or not reason.startswith(SOFT_DROPS):
+        return None
+    return reason if contradicts_title(job["title"], reason) else None
+
+
+def judge_job(job):
+    facts, usage = ask_claude(job)
+    first_reason = needs_second_look(facts, job)
+    if not first_reason:
+        return facts, [usage]
+    second, second_usage = ask_claude(job, "medium")
+    second["first_reason"] = first_reason
+    return second, [usage, second_usage]
 
 
 NUMBER_WORDS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
@@ -343,7 +374,7 @@ def decide(facts, description):
 
 def safe_ask(job):
     try:
-        return ask_claude(job)
+        return judge_job(job)
     except Exception as e:
         return e, None
 
@@ -436,6 +467,8 @@ def write_report(db, only=None):
                 f.write(f"{'':9}years: \"{facts['years_quote'][:140]}\"\n")
             if facts.get("level_quote"):
                 f.write(f"{'':9}level: \"{facts['level_quote'][:140]}\"\n")
+            if facts.get("first_reason"):
+                f.write(f"{'':9}second look: first answer was \"{facts['first_reason']}\"\n")
             line = clearance_line(facts, job["description"])
             if line:
                 f.write(f"{'':9}clearance: \"{line[:140]}\"\n")
@@ -495,24 +528,29 @@ def judge():
         ids = collect_batch(db, picks)
         print(f"Wrote {write_report(db, ids if sample_ids is not None else None)} judged jobs to {OUTPUT_FILE}")
         return
-    kept = dropped = failed = tokens_in = tokens_out = cache_read = cache_write = 0
+    kept = dropped = failed = tokens_in = tokens_out = cache_read = cache_write = second_looks = rescued = 0
     with ThreadPoolExecutor(WORKERS) as pool:
-        for done, (group, (facts, usage)) in enumerate(zip(groups, pool.map(safe_ask, [g[0] for g in groups])), start=1):
+        for done, (group, (facts, usages)) in enumerate(zip(groups, pool.map(safe_ask, [g[0] for g in groups])), start=1):
             if done % 10 == 0:
                 print(f"  {done} of {len(groups)} done")
             if isinstance(facts, Exception):
                 failed += len(group)
                 print(f"  failed: {group[0]['company']}: {group[0]['title']} ({type(facts).__name__})")
                 continue
-            tokens_in += usage.input_tokens
-            tokens_out += usage.output_tokens
-            cache_read += usage.cache_read_input_tokens or 0
-            cache_write += usage.cache_creation_input_tokens or 0
+            for usage in usages:
+                tokens_in += usage.input_tokens
+                tokens_out += usage.output_tokens
+                cache_read += usage.cache_read_input_tokens or 0
+                cache_write += usage.cache_creation_input_tokens or 0
             k, d = save_group(db, group, facts, MODEL)
             db.commit()
             kept += k
             dropped += d
+            if facts.get("first_reason"):
+                second_looks += 1
+                rescued += decide(facts, group[0]["description"])[0] == "keep"
     print(f"Kept {kept}, dropped {dropped}" + (f", {failed} failed (the next run tries them again)" if failed else ""))
+    print(f"Second looks: {second_looks} postings asked again at medium effort, {rescued} changed to keep")
     print(f"Tokens: {tokens_in} in, {cache_read} read from cache, {cache_write} written to cache, {tokens_out} out")
     cost = (tokens_in * 0.10 + cache_read * 0.01 + cache_write * 0.125 + tokens_out * 0.50) / 1_000_000
     print(f"Cost: about ${cost:.2f}")
