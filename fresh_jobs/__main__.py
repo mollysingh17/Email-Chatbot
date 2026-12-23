@@ -13,26 +13,28 @@ from fresh_jobs.sorter import sort_flags
 from fresh_jobs.store import connect, now, save_company, save_error
 
 
-SYNC_WORKERS = 6
+SYNC_WORKERS = 16
 
 
 def sync():
     db = connect()
     seen_at = now()
     total_open = total_new = total_closed = 0
+    rows = load_watchlist()
     with ThreadPoolExecutor(SYNC_WORKERS) as pool:
-        futures = {pool.submit(fetch_company, row): row for row in load_watchlist()}
+        futures = {pool.submit(fetch_company, row): row for row in rows}
         results = ((futures[future], *future.result()) for future in as_completed(futures))
-        for row, jobs, error in results:
+        for done, (row, jobs, error) in enumerate(results, 1):
+            step = f"[{done}/{len(rows)}]"
             if error:
                 save_error(db, row["company"], error, seen_at)
-                print(f"{row['company']}: ERROR {error}", flush=True)
+                print(f"{step} {row['company']}: ERROR {error}", flush=True)
                 continue
             new, closed = save_company(db, row["company"], jobs, seen_at)
             total_open += len(jobs)
             total_new += new
             total_closed += closed
-            print(f"{row['company']}: {len(jobs)} open, {new} new, {closed} closed", flush=True)
+            print(f"{step} {row['company']}: {len(jobs)} open, {new} new, {closed} closed", flush=True)
             if not jobs:
                 print(f"  WARNING: {row['company']} has 0 jobs. Check the token, or the company may have no openings", flush=True)
     print(f"\nTotal: {total_open} open, {total_new} new, {total_closed} closed since last sync")

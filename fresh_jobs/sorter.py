@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import anthropic
 from dotenv import load_dotenv
@@ -12,6 +13,7 @@ load_dotenv()
 
 MODEL = os.getenv("FRESH_JOBS_MODEL", "claude-haiku-5-5")
 BATCH_SIZE = 100
+SORT_WORKERS = 8
 
 PROFILE = """You are sorting job postings for one person. Here is who she is and what she wants.
 
@@ -129,27 +131,36 @@ def sort_flags():
     titles = group_by_title(jobs)
     print(f"{len(jobs)} flagged jobs not judged yet ({len(titles)} different titles), using {MODEL}")
     kept = dropped = missing = tokens_in = tokens_out = 0
-    for start in range(0, len(titles), BATCH_SIZE):
-        batch = titles[start:start + BATCH_SIZE]
-        results, usage = ask_claude([(g["title"], g["companies"]) for g in batch])
-        tokens_in += usage.input_tokens
-        tokens_out += usage.output_tokens
-        answers = {r["number"]: r for r in results}
-        for number, group in enumerate(batch, start=1):
-            answer = answers.get(number)
-            if not answer:
-                missing += len(group["jobs"])
+    batches = [titles[start:start + BATCH_SIZE] for start in range(0, len(titles), BATCH_SIZE)]
+    with ThreadPoolExecutor(SORT_WORKERS) as pool:
+        futures = {pool.submit(ask_claude, [(g["title"], g["companies"]) for g in batch]): batch for batch in batches}
+        for done, future in enumerate(as_completed(futures), 1):
+            batch = futures[future]
+            try:
+                results, usage = future.result()
+            except Exception as e:
+                missing += sum(len(g["jobs"]) for g in batch)
+                print(f"  [{done}/{len(batches)}] failed ({type(e).__name__}), will retry next run", flush=True)
                 continue
-            for job in group["jobs"]:
-                save_verdict(db, job, answer["verdict"], answer["reason"], MODEL)
-            if answer["verdict"] == "keep":
-                kept += len(group["jobs"])
-            else:
-                dropped += len(group["jobs"])
-        db.commit()
-        print(f"  batch {start // BATCH_SIZE + 1}: {len(batch)} titles done")
+            tokens_in += usage.input_tokens
+            tokens_out += usage.output_tokens
+            answers = {r["number"]: r for r in results}
+            for number, group in enumerate(batch, start=1):
+                answer = answers.get(number)
+                if not answer:
+                    missing += len(group["jobs"])
+                    continue
+                for job in group["jobs"]:
+                    save_verdict(db, job, answer["verdict"], answer["reason"], MODEL)
+                if answer["verdict"] == "keep":
+                    kept += len(group["jobs"])
+                else:
+                    dropped += len(group["jobs"])
+            db.commit()
+            print(f"  [{done}/{len(batches)}] {len(batch)} titles done", flush=True)
     print(f"AI kept {kept} jobs, dropped {dropped}, skipped {missing} (will retry next run)")
     print(f"Tokens: {tokens_in} in, {tokens_out} out")
+    print(f"Cost: about ${(tokens_in * 0.10 + tokens_out * 0.50) / 1_000_000:.2f}")
 
 
 if __name__ == "__main__":

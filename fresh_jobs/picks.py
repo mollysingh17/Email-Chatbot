@@ -1,9 +1,29 @@
+import re
+import sys
 from datetime import datetime, timedelta, timezone
 
 from fresh_jobs.boards import load_watchlist
 from fresh_jobs.filters import classify, load_rules
 
-MAX_AGE_DAYS = 30
+DEFAULT_SINCE = "7d"
+
+
+def since_text(args=None):
+    args = sys.argv if args is None else args
+    if "--since" in args and args.index("--since") + 1 < len(args):
+        return args[args.index("--since") + 1]
+    return DEFAULT_SINCE
+
+
+def since_cutoff(args=None):
+    text = since_text(args)
+    match = re.fullmatch(r"(\d+)([hdw])", text.strip().lower())
+    if not match:
+        print("use --since like 24h, 7d or 2w")
+        sys.exit(1)
+    amount, unit = int(match.group(1)), match.group(2)
+    delta = {"h": timedelta(hours=amount), "d": timedelta(days=amount), "w": timedelta(weeks=amount)}[unit]
+    return (datetime.now(timezone.utc) - delta).date().isoformat()
 
 
 def first_syncs(db):
@@ -22,10 +42,9 @@ def job_date(job, first_sync):
     return "", "no date"
 
 
-def too_old(job):
+def too_old(job, cutoff):
     if job["posted_note"] == "30+ days":
         return True
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)).date().isoformat()
     return bool(job["date_key"]) and job["date_key"] < cutoff
 
 
@@ -38,13 +57,14 @@ def open_jobs(db):
 def checked_jobs(db):
     rules = load_rules()
     first_sync = first_syncs(db)
+    cutoff = since_cutoff()
     jobs = open_jobs(db)
     for job in jobs:
-        job["check"] = classify(rules, job)
         job["date_key"], job["date_label"] = job_date(job, first_sync)
-        if job["check"]["verdict"] != "drop" and too_old(job):
-            job["check"]["verdict"] = "drop"
-            job["check"]["reason"] = f"older than {MAX_AGE_DAYS} days"
+        if too_old(job, cutoff):
+            job["check"] = {"verdict": "drop", "reason": f"older than {since_text()}", "area": "", "rank": 99, "early": False}
+        else:
+            job["check"] = classify(rules, job)
     return jobs
 
 

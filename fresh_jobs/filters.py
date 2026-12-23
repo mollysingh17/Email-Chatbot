@@ -17,6 +17,14 @@ WORKDAY_STATE_PLACE = re.compile(r"^\s*United States(?: of America)?\s*-\s*([A-Z
 STREET = re.compile(r"^\s*\d+\s.*?\b(st|street|ave|avenue|blvd|rd|road|way|dr|drive|pkwy|parkway|ln|lane|pl|place|ct|court|hwy|highway)\b\.?", re.I)
 TRAILING_STATE = re.compile(r"[\s,]+([A-Z]{2})\s*$")
 COUNTRY_PREFIX = re.compile(r"^\s*(USA|US|United States(?: of America)?)\s*-\s*", re.I)
+LEADING_CODE = re.compile(r"^\s*([A-Z]{2,3})\s*[-:,]\s*(?!remote|virtual)\S", re.I)
+LEADING_NAME = re.compile(r"^\s*([A-Za-z ]+?)\s+-\s+\S")
+PLACE_PARTS = re.compile(r"[,:()]|\s-\s|(?<=[a-z])-(?=[A-Z])|\s-|-\s")
+PLACE_EXTRAS = re.compile(r"\b(area|city|campus|office|plant|site|hub|remote|region)\b|\b[a-z]*-?\d[\w-]*", re.I)
+NON_LATIN = re.compile(r"[\u0400-\u04ff\u0590-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]")
+LETTERS = str.maketrans({"ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "đ": "d", "ß": "ss", "ı": "i"})
+US_CODES = {"USA", "PRI", "GUM", "VIR", "ASM", "MNP", "UMI", "US", "PR", "GU", "VI", "AS", "MP", "UM"}
+UNCLEAR_CODES = {"IT", "HR", "SE", "SA", "ST", "NO", "SO", "PHL"}
 HUBS = [
     ("NYC", 1, 40.7128, -74.0060, 15),
     ("NYC commute (check)", 2, 40.7128, -74.0060, 25),
@@ -24,6 +32,7 @@ HUBS = [
     ("SF Bay", 2, 37.3382, -121.8863, 25),
     ("SoCal", 2, 34.0522, -118.2437, 40),
     ("SoCal", 2, 32.7157, -117.1611, 40),
+    ("SoCal", 2, 33.6846, -117.8265, 25),
     ("DC area", 2, 38.9072, -77.0369, 40),
 ]
 SPLIT_LOCATIONS = re.compile(r"[;\u2022|/]|\bor\b|\band\b", re.I)
@@ -125,7 +134,7 @@ def tidy_place(segment):
 
 
 def plain(text):
-    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower().strip()
+    return unicodedata.normalize("NFKD", text.translate(LETTERS)).encode("ascii", "ignore").decode().lower().strip()
 
 
 @lru_cache(maxsize=1)
@@ -142,6 +151,12 @@ def miles(lat1, lon1, lat2, lon2):
     lat1, lon1, lat2, lon2 = map(math.radians, (lat1, lon1, lat2, lon2))
     a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 3959 * 2 * math.asin(math.sqrt(a))
+
+
+@lru_cache(maxsize=1)
+def state_ending():
+    names = "|".join(sorted((re.escape(state["name"]) for state in geonamescache.GeonamesCache().get_us_states().values()), key=len, reverse=True))
+    return re.compile(rf",\s*({names})(?:,?\s*(?:US|USA|United States(?: of America)?))?\s*$", re.I)
 
 
 @lru_cache(maxsize=1)
@@ -177,6 +192,51 @@ def lookup_place(segment):
     return "Other US", 4
 
 
+@lru_cache(maxsize=1)
+def foreign_codes():
+    countries = geonamescache.GeonamesCache().get_countries()
+    codes = set(countries) | {c["iso3"] for c in countries.values()} | {"UK"}
+    states = set(geonamescache.GeonamesCache().get_us_states())
+    return codes - states - US_CODES - UNCLEAR_CODES
+
+
+@lru_cache(maxsize=1)
+def us_city_names():
+    cities = geonamescache.GeonamesCache(min_city_population=500).get_cities().values()
+    return {plain(c["name"]) for c in cities if c["countrycode"] in US_CODES}
+
+
+@lru_cache(maxsize=1)
+def foreign_city_names():
+    names = set()
+    for city in geonamescache.GeonamesCache(min_city_population=5000).get_cities().values():
+        if city["countrycode"] in US_CODES or city["population"] < 15000:
+            continue
+        names.add(plain(city["name"]))
+        if city["population"] >= 100000:
+            names.update(plain(other) for other in city["alternatenames"])
+    return {name for name in names if len(name) >= 5} - us_city_names() - state_names()
+
+
+@lru_cache(maxsize=None)
+def clearly_abroad(segment):
+    code = LEADING_CODE.match(segment)
+    if code and code.group(1) in foreign_codes():
+        return True
+    country = LEADING_NAME.match(segment)
+    if country and plain(country.group(1)) in country_names() - state_names() - us_city_names():
+        return True
+    if NON_LATIN.search(segment) and not re.search(r"[A-Za-z]", segment):
+        return True
+    if TRAILING_STATE.search(segment) and TRAILING_STATE.search(segment).group(1) in state_codes().values():
+        return False
+    parts = [plain(part) for part in PLACE_PARTS.split(segment)]
+    parts += [plain(PLACE_EXTRAS.sub(" ", part)) for part in PLACE_PARTS.split(segment)]
+    if any(part in us_city_names() or part in state_names() for part in parts):
+        return False
+    return any(part in foreign_city_names() for part in parts)
+
+
 def is_bare_remote(rules, segment):
     rest = REMOTE_WORD.sub(" ", segment).strip(" -:,()")
     return bool(rest) and match_area(rules, rest) is None and not first_hit(rules["us_words"], segment)
@@ -196,6 +256,9 @@ def check_location(rules, location):
         segment = ", ".join(p for p in pieces if p)
         if not segment:
             continue
+        if not first_hit(rules["us_words"], segment) and clearly_abroad(segment):
+            saw_foreign = True
+            continue
         foreign = (
             bool(first_hit(rules["foreign"], segment))
             and not first_hit(rules["us_states"], segment)
@@ -212,9 +275,11 @@ def check_location(rules, location):
                 continue
             candidates.append(piece)
         found = None
-        state = TRAILING_STATE.search(segment)
+        ending = state_ending().search(segment)
+        named = f"{segment[:ending.start()]}, {short_state(ending.group(1))}" if ending else segment
+        state = TRAILING_STATE.search(named)
         if not foreign and state and state.group(1) in state_codes().values():
-            place = lookup_place(segment)
+            place = lookup_place(named)
             if place and place[1] is not None:
                 candidates = []
                 found = place

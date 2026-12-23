@@ -1,6 +1,7 @@
 import csv
 import re
 import sqlite3
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,12 +15,16 @@ from fresh_jobs.store import DB_PATH
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; fresh-jobs/0.2)"}
 DELAY_SECONDS = 1.0
 WORKDAY_PAGE = 20
-WORKDAY_DELAY = 0.5
+WORKDAY_DELAY = 0.25
 WORKDAY_TRIES = 5
 WORKDAY_CAP = 2000
 POSTED_AGO = re.compile(r"posted (today|yesterday|(\d+) days? ago)", re.I)
 MANY_PLACES = re.compile(r"^\d+ locations?$", re.I)
 WATCHLIST = Path(__file__).resolve().parent.parent / "watchlist.csv"
+TECH_SEARCHES = ["software", "engineer", "developer", "data", "firmware", "embedded", "machine learning", "AI", "quant",
+                 "analyst", "systems", "technology", "IT", "platform", "cloud", "security", "automation", "research",
+                 "scientist", "programmer", "devops", "infrastructure"]
+US_PLACE = re.compile(r"(United States( of America)?|USA|US)", re.I)
 
 
 def get(url):
@@ -154,8 +159,44 @@ def split_facet(facets):
     return min(choices, key=lambda f: len(f["values"]), default=None)
 
 
-def workday_list(session, page_url):
+def us_facet(facets):
+    for facet in facets or []:
+        for value in facet.get("values") or []:
+            if "values" in value:
+                found = us_facet([value])
+                if found:
+                    return found
+            elif US_PLACE.fullmatch((value.get("descriptor") or "").strip()) and "id" in value:
+                return {facet.get("facetParameter"): [value["id"]]}
+    return None
+
+
+def workday_search(session, page_url, facets):
+    found = {}
+    for search in TECH_SEARCHES:
+        offset = 0
+        while True:
+            time.sleep(WORKDAY_DELAY)
+            payload = {"appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset, "searchText": search}
+            data = workday_request(session, "POST", page_url, payload)
+            page = data.get("jobPostings") or []
+            for posting in page:
+                found.setdefault(posting.get("externalPath"), posting)
+            offset += WORKDAY_PAGE
+            if not page or offset >= (data.get("total") or 0):
+                break
+    return list(found.values())
+
+
+def workday_list(session, page_url, targeted=False):
     company = page_url.split("/")[-3]
+    if targeted:
+        time.sleep(WORKDAY_DELAY)
+        first = workday_request(session, "POST", page_url, {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": 0, "searchText": ""})
+        if (first.get("total") or 0) >= WORKDAY_CAP:
+            postings = workday_search(session, page_url, us_facet(first.get("facets")) or {})
+            print(f"  {company}: big board, searched US tech words and found {len(postings)} jobs", flush=True)
+            return postings
     postings, total, facets = workday_pages(session, page_url, {})
     if total != WORKDAY_CAP:
         return postings
@@ -184,7 +225,7 @@ def workday_detail(session, detail_url):
     return location or None, to_iso(info.get("startDate"))
 
 
-def workday_board(token):
+def workday_board(token, targeted=False):
     tenant, server, site = [part.strip() for part in token.split("|")]
     host = f"https://{tenant}.{server}.myworkdayjobs.com"
     api = f"{host}/wday/cxs/{tenant}/{site}"
@@ -194,7 +235,7 @@ def workday_board(token):
     session = workday_session(host, site)
     jobs = []
     to_date = []
-    for posting in workday_list(session, f"{api}/jobs"):
+    for posting in workday_list(session, f"{api}/jobs", targeted):
         path = posting.get("externalPath") or ""
         job_id = prefix + path
         old_location, old_published = known.get(job_id, (None, None))
@@ -238,9 +279,24 @@ BOARDS = {
 }
 
 
-def load_watchlist(path=WATCHLIST):
+def load_watchlist(path=WATCHLIST, discovered=True):
     with open(path, newline="", encoding="utf-8-sig") as f:
-        return [row for row in csv.DictReader(f) if row.get("company")]
+        rows = [row for row in csv.DictReader(f) if row.get("company")]
+    if not discovered or not Path(DB_PATH).exists():
+        return rows
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    try:
+        found = db.execute("SELECT company, ats, token FROM companies WHERE status = 'watch'").fetchall()
+    except sqlite3.OperationalError:
+        found = []
+    finally:
+        db.close()
+    listed = {(row["ats"].strip().lower(), row["token"].strip().lower()) for row in rows}
+    for row in found:
+        if (row["ats"], row["token"].lower()) not in listed:
+            rows.append({"company": row["company"], "ats": row["ats"], "token": row["token"], "tags": "discovered"})
+    return rows
 
 
 def fetch_company(row):
@@ -248,7 +304,10 @@ def fetch_company(row):
     if fetcher is None:
         return [], f"no fetcher for ats '{row['ats']}' yet"
     try:
-        jobs = list(fetcher(row["token"].strip()))
+        if fetcher is workday_board:
+            jobs = list(workday_board(row["token"].strip(), row.get("tags") == "discovered"))
+        else:
+            jobs = list(fetcher(row["token"].strip()))
     except (requests.HTTPError, WorkdayError) as e:
         code = e.status_code if isinstance(e, WorkdayError) else e.response.status_code
         if code in (429, 503):
@@ -262,7 +321,16 @@ def fetch_company(row):
     return jobs, None
 
 
+def try_board(ats, token):
+    started = time.time()
+    jobs, error = fetch_company({"company": token, "ats": ats, "token": token, "tags": "discovered"})
+    print(error or f"{len(jobs)} jobs in {time.time() - started:.0f} seconds")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        try_board(sys.argv[1], sys.argv[2])
+        sys.exit()
     total = 0
     for row in load_watchlist():
         jobs, error = fetch_company(row)

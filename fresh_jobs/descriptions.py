@@ -1,7 +1,7 @@
 import html
 import re
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from fresh_jobs.boards import WORKDAY_DELAY, get, load_watchlist, workday_request, workday_session
@@ -63,6 +63,11 @@ def workday_texts(token, job_ids):
             yield job_id, e
 
 
+def why(error):
+    code = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+    return f"HTTP {code}" if code else str(error) if isinstance(error, ValueError) else type(error).__name__
+
+
 def company_texts(ats, token, job_ids):
     if ats == "workday":
         yield from workday_texts(token, job_ids)
@@ -99,31 +104,62 @@ def describe():
     if not todo:
         print("No new picks need a description")
         return
-    tokens = {row["company"]: (row["ats"].strip().lower(), row["token"].strip()) for row in load_watchlist()}
-    by_company = defaultdict(list)
+    boards = defaultdict(list)
+    for row in load_watchlist():
+        boards[row["company"]].append((row["ats"].strip().lower(), row["token"].strip()))
+    choices = {}
     for job in todo:
-        by_company[job["company"]].append(job)
-    print(f"Getting descriptions for {len(todo)} jobs at {len(by_company)} companies", flush=True)
-    saved = failed = 0
-    with ThreadPoolExecutor(DESCRIBE_WORKERS) as pool:
-        futures = {}
-        for company, jobs in by_company.items():
-            ats, token = tokens[company]
-            futures[pool.submit(fetch_texts, ats, token, [job["job_id"] for job in jobs])] = (company, jobs)
-        for future in as_completed(futures):
-            company, jobs = futures[future]
-            results, error = future.result()
-            lookup = {job["job_id"]: job for job in jobs}
-            got = 0
-            for job_id, text in results:
-                if isinstance(text, Exception) or not text:
-                    continue
-                save_description(db, lookup[job_id], text)
-                got += 1
-            db.commit()
-            missing = len(jobs) - got
-            saved += got
-            failed += missing
-            note = f" (ERROR {error})" if error else ""
-            print(f"  {company}: {got} saved" + (f", {missing} failed" if missing else "") + note, flush=True)
-    print(f"Done: {saved} saved" + (f", {failed} failed (the next run tries them again)" if failed else ""))
+        options = [b for b in boards[job["company"]] if b[0] == job["ats"].strip().lower()]
+        if job["ats"].strip().lower() == "workday":
+            tenant = job["job_id"].split(":", 1)[0].lower()
+            options = [b for b in options if b[1].split("|")[0].strip().lower() == tenant] or options
+        choices[job["job_id"]] = options
+    print(f"Getting descriptions for {len(todo)} jobs at {len({j['company'] for j in todo})} companies", flush=True)
+    saved = 0
+    reasons = {}
+    left = todo
+    given_up = []
+    for attempt in range(max((len(c) for c in choices.values()), default=1)):
+        by_board = defaultdict(list)
+        for job in left:
+            if attempt < len(choices[job["job_id"]]):
+                by_board[choices[job["job_id"]][attempt]].append(job)
+            else:
+                given_up.append(job)
+        left = []
+        if not by_board:
+            break
+        if attempt:
+            print(f"Trying {sum(len(j) for j in by_board.values())} failed jobs on the same company's other boards", flush=True)
+        failed_now = []
+        with ThreadPoolExecutor(DESCRIBE_WORKERS) as pool:
+            futures = {pool.submit(fetch_texts, ats, token, [job["job_id"] for job in jobs]): jobs
+                       for (ats, token), jobs in by_board.items()}
+            for future in as_completed(futures):
+                jobs = futures[future]
+                results, error = future.result()
+                lookup = {job["job_id"]: job for job in jobs}
+                got = set()
+                for job_id, text in results:
+                    if isinstance(text, Exception):
+                        reasons[job_id] = why(text)
+                        continue
+                    if not text:
+                        reasons[job_id] = "empty description"
+                        continue
+                    save_description(db, lookup[job_id], text)
+                    got.add(job_id)
+                if error:
+                    reasons.update({job["job_id"]: f"board error {error}" for job in jobs})
+                db.commit()
+                missed = [job for job in jobs if job["job_id"] not in got]
+                failed_now.extend(missed)
+                saved += len(got)
+                note = f" (ERROR {error})" if error else ""
+                print(f"  {jobs[0]['company']}: {len(got)} saved" + (f", {len(missed)} failed" if missed else "") + note, flush=True)
+        left = failed_now
+    left = given_up + left
+    print(f"Done: {saved} saved" + (f", {len(left)} failed (the next run tries them again)" if left else ""))
+    counts = Counter(reasons.get(job["job_id"], "not returned") for job in left)
+    if counts:
+        print("Why they failed: " + ", ".join(f"{k} {v}" for k, v in counts.most_common()))
