@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 DB_PATH = "jobs.db"
 EXTRA_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at", "posted_note", "description", "description_at",
-                 "desc_verdict", "desc_reason", "desc_facts", "desc_model", "desc_at"]
+                 "desc_verdict", "desc_reason", "desc_facts", "desc_model", "desc_at", "country"]
 
 
 def now():
@@ -107,10 +107,10 @@ def save_verdict(db, job, verdict, reason, model):
     )
 
 
-def save_description(db, job, text):
+def save_description(db, job, text, country=None):
     db.execute(
-        "UPDATE jobs SET description = ?, description_at = ? WHERE ats = ? AND job_id = ?",
-        (text, now(), job["ats"], job["job_id"]),
+        "UPDATE jobs SET description = ?, description_at = ?, country = ? WHERE ats = ? AND job_id = ?",
+        (text, now(), country, job["ats"], job["job_id"]),
     )
 
 

@@ -108,6 +108,26 @@ def merge_copies(picks):
     return list(merged.values())
 
 
+REQUISITION = re.compile(r"https://([^.]+)\.wd\d+\.myworkdayjobs\.com/.*_([^_/]*?\d[^_/]*?)(?:-\d{1,2})?/?$")
+
+
+def merge_requisitions(jobs):
+    merged = {}
+    for job in jobs:
+        match = REQUISITION.match(job["url"])
+        key = match.groups() if match else job["url"]
+        if key not in merged:
+            merged[key] = job
+            continue
+        first = merged[key]
+        first["places"] += [place for place in job["places"] if place not in first["places"]]
+        if AREA_ORDER.index(job["check"]["area"]) < AREA_ORDER.index(first["check"]["area"]):
+            first["check"] = job["check"]
+        if job["date_key"] > first["date_key"]:
+            first["date_key"], first["date_label"] = job["date_key"], job["date_label"]
+    return list(merged.values())
+
+
 def where(job):
     places = job["places"]
     text = "; ".join(places[:3]) + (f" +{len(places) - 3} more" if len(places) > 3 else "")
@@ -126,7 +146,7 @@ def new():
     for job in keeps:
         if job["check"]["area"] not in AREA_ORDER:
             job["check"] = dict(job["check"], area="Unknown")
-    keeps = merge_copies(keeps)
+    keeps = merge_requisitions(merge_copies(keeps))
     keeps.sort(key=lambda j: j["date_key"], reverse=True)
     keeps.sort(key=lambda j: AREA_ORDER.index(j["check"]["area"]))
     print(f"{len(keeps)} new jobs in the last {label}")
@@ -134,8 +154,7 @@ def new():
     for job in keeps:
         if job["check"]["area"] != area:
             area = job["check"]["area"]
-            heading = f"{area} (strong fit only)" if area == "Other US" else area
-            print(f"\n== {heading} ==")
+            print(f"\n== {area} ==")
         print(f"{job['date_label']}  {job['company']}: {job['title']}  ({where(job)})")
         print(f"            {job['url']}")
     if waiting:

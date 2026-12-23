@@ -73,7 +73,7 @@ def final_picks(db):
     waiting = 0
     for job in checked_jobs(db):
         verdict = job["check"]["verdict"]
-        if verdict == "drop":
+        if verdict == "drop" or job["country"] not in (None, "", "US"):
             continue
         if verdict == "flag" and job["ai_verdict"] != "keep":
             if job["ai_verdict"] is None:

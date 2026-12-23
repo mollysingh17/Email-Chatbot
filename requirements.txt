@@ -5,3 +5,5 @@ python-dotenv
 notion-client
 pytest
 requests
+curl_cffi
+geonamescache

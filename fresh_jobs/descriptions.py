@@ -3,8 +3,12 @@ import re
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
+
+import geonamescache
 
 from fresh_jobs.boards import WORKDAY_DELAY, get, load_watchlist, workday_request, workday_session
+from fresh_jobs.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.picks import final_picks
 from fresh_jobs.store import connect, save_description
 
@@ -15,6 +19,7 @@ BREAK = re.compile(r"<\s*(br|/p|/li|/h[1-6]|/div|/ul)\s*/?>", re.I)
 BULLET = re.compile(r"<\s*li[^>]*>", re.I)
 SPACES = re.compile(r"[ \t\u00a0]+")
 BLANKS = re.compile(r"\n{3,}")
+US_COUNTRIES = {"united states of america", "united states", "puerto rico", "guam"}
 
 
 def to_text(markup):
@@ -49,7 +54,38 @@ def ashby_texts(token):
     }
 
 
+@lru_cache(maxsize=None)
+def cities_in(country):
+    world = geonamescache.GeonamesCache()
+    codes = {c["iso"] for c in world.get_countries().values() if plain(c["name"]) == plain(country)}
+    names = set()
+    for city in world.get_cities().values():
+        if city["countrycode"] in codes:
+            names.add(plain(city["name"]))
+            names.update(plain(other) for other in city["alternatenames"])
+    return names
+
+
+def names_us_place(rules, place, country):
+    if first_hit(rules["us_words"], place) or TRAILING_STATE.search(place):
+        return check_location(rules, place)[1] is not None
+    if plain(place.split(",")[0]) in cities_in(country):
+        return False
+    area, rank = check_location(rules, place)
+    return rank is not None and area not in ("Unknown", "Remote US")
+
+
+def workday_country(rules, info):
+    country = ((info.get("country") or {}).get("descriptor") or "").strip()
+    if not country or country.lower() in US_COUNTRIES:
+        return "US" if country else ""
+    if any(names_us_place(rules, place, country) for place in info.get("additionalLocations") or []):
+        return "US"
+    return country
+
+
 def workday_texts(token, job_ids):
+    rules = load_rules()
     tenant, server, site = [part.strip() for part in token.split("|")]
     host = f"https://{tenant}.{server}.myworkdayjobs.com"
     api = f"{host}/wday/cxs/{tenant}/{site}"
@@ -58,7 +94,7 @@ def workday_texts(token, job_ids):
         time.sleep(WORKDAY_DELAY)
         try:
             info = workday_request(session, "GET", api + job_id.split(":", 1)[1]).get("jobPostingInfo") or {}
-            yield job_id, to_text(info.get("jobDescription"))
+            yield job_id, (to_text(info.get("jobDescription")), workday_country(rules, info))
         except Exception as e:
             yield job_id, e
 
@@ -98,7 +134,10 @@ def fetch_texts(ats, token, job_ids):
 def describe():
     db = connect()
     picks, waiting = final_picks(db)
-    todo = [j for j in picks if j["date_key"] and not j["description"]]
+    dated = [j for j in picks if j["date_key"]]
+    todo = [j for j in dated if not j["description"]]
+    todo += [j for j in dated if j["description"] and j["country"] is None
+             and j["ats"].strip().lower() == "workday" and j["desc_verdict"] != "drop"]
     if waiting:
         print(f"{waiting} flagged jobs still need the AI, run sort first to include them")
     if not todo:
@@ -116,6 +155,7 @@ def describe():
         choices[job["job_id"]] = options
     print(f"Getting descriptions for {len(todo)} jobs at {len({j['company'] for j in todo})} companies", flush=True)
     saved = 0
+    abroad = 0
     reasons = {}
     left = todo
     given_up = []
@@ -144,10 +184,12 @@ def describe():
                     if isinstance(text, Exception):
                         reasons[job_id] = why(text)
                         continue
+                    text, country = text if isinstance(text, tuple) else (text, "")
                     if not text:
                         reasons[job_id] = "empty description"
                         continue
-                    save_description(db, lookup[job_id], text)
+                    save_description(db, lookup[job_id], text, country)
+                    abroad += country not in ("", "US")
                     got.add(job_id)
                 if error:
                     reasons.update({job["job_id"]: f"board error {error}" for job in jobs})
@@ -160,6 +202,8 @@ def describe():
         left = failed_now
     left = given_up + left
     print(f"Done: {saved} saved" + (f", {len(left)} failed (the next run tries them again)" if left else ""))
+    if abroad:
+        print(f"{abroad} of them are outside the US, so they are left out")
     counts = Counter(reasons.get(job["job_id"], "not returned") for job in left)
     if counts:
         print("Why they failed: " + ", ".join(f"{k} {v}" for k, v in counts.most_common()))
