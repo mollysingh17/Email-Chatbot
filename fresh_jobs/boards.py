@@ -15,16 +15,15 @@ from fresh_jobs.store import DB_PATH
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; fresh-jobs/0.2)"}
 DELAY_SECONDS = 1.0
 WORKDAY_PAGE = 20
-WORKDAY_DELAY = 0.25
+WORKDAY_DELAY = 0.5
 WORKDAY_TRIES = 5
 WORKDAY_CAP = 2000
+WORKDAY_HUGE = 20000
+CLOSE_ENOUGH = 0.995
+US_NAME = re.compile(r"United States( of America)?|USA|US", re.I)
 POSTED_AGO = re.compile(r"posted (today|yesterday|(\d+) days? ago)", re.I)
 MANY_PLACES = re.compile(r"^\d+ locations?$", re.I)
 WATCHLIST = Path(__file__).resolve().parent.parent / "watchlist.csv"
-TECH_SEARCHES = ["software", "engineer", "developer", "data", "firmware", "embedded", "machine learning", "AI", "quant",
-                 "analyst", "systems", "technology", "IT", "platform", "cloud", "security", "automation", "research",
-                 "scientist", "programmer", "devops", "infrastructure"]
-US_PLACE = re.compile(r"(United States( of America)?|USA|US)", re.I)
 
 
 def get(url):
@@ -110,107 +109,113 @@ class WorkdayError(Exception):
 
 def workday_session(host, site):
     session = browser_requests.Session(impersonate="chrome")
-    page = session.get(f"{host}/en-US/{site}", timeout=30)
-    if page.status_code != 200:
-        raise WorkdayError(page.status_code)
-    session.headers.update({"Accept": "application/json", "Referer": f"{host}/en-US/{site}"})
+    page_url = f"{host}/en-US/{site}"
+    workday_send(session, "GET", page_url, None, lambda response: response.text)
+    session.headers.update({"Accept": "application/json", "Referer": page_url})
     return session
 
 
-def workday_request(session, method, url, payload=None):
+def workday_send(session, method, url, payload, read):
+    problem = None
     for attempt in range(WORKDAY_TRIES):
-        response = session.request(method, url, json=payload, timeout=30)
-        if response.status_code == 200:
-            return response.json()
-        if response.status_code not in (429, 503):
-            raise WorkdayError(response.status_code)
-        time.sleep(5 * 2 ** attempt)
-    raise WorkdayError(response.status_code)
+        if attempt:
+            time.sleep(5 * 2 ** (attempt - 1))
+        try:
+            response = session.request(method, url, json=payload, timeout=30)
+            if response.status_code == 200:
+                return read(response)
+            problem = WorkdayError(response.status_code)
+        except (browser_requests.RequestsError, ValueError) as e:
+            problem = e
+        if isinstance(problem, WorkdayError) and problem.status_code != 429 and problem.status_code < 500:
+            break
+    raise problem
 
 
-def workday_pages(session, page_url, facets):
-    postings = []
-    offset = 0
-    total = None
-    first = {}
-    while total is None or offset < total:
-        time.sleep(WORKDAY_DELAY)
-        payload = {"appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset, "searchText": ""}
-        data = workday_request(session, "POST", page_url, payload)
-        if total is None:
-            total = data.get("total") or 0
-            first = data
-        page = data.get("jobPostings") or []
+def workday_request(session, method, url, payload=None):
+    return workday_send(session, method, url, payload, lambda response: response.json())
+
+
+def workday_page(session, page_url, facets, offset):
+    time.sleep(WORKDAY_DELAY)
+    payload = {"appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset, "searchText": ""}
+    return workday_request(session, "POST", page_url, payload)
+
+
+def flat_facets(facets):
+    found = []
+    for facet in facets or []:
+        values = facet.get("values") or []
+        if values and all("id" in v and "count" in v for v in values):
+            counts = [v["count"] for v in values]
+            found.append({"name": facet["facetParameter"], "groups": {v["id"]: v["count"] for v in values},
+                          "covers": sum(counts), "biggest": max(counts)})
+        else:
+            found += flat_facets([v for v in values if "values" in v])
+    return found
+
+
+def expected_total(facets):
+    sizes = sorted((f["covers"] for f in facets), reverse=True)
+    for bigger, smaller in zip(sizes, sizes[1:]):
+        if smaller >= bigger * CLOSE_ENOUGH:
+            return max(WORKDAY_CAP, bigger)
+    return max([WORKDAY_CAP] + sizes[:1])
+
+
+def split_cost(facet):
+    split_again = facet["biggest"] / 2 if facet["biggest"] >= WORKDAY_CAP else 0
+    return len(facet["groups"]) + (facet["covers"] + split_again) / WORKDAY_PAGE
+
+
+def workday_read(session, page_url, facets, expected=None):
+    first = workday_page(session, page_url, facets, 0)
+    total = first.get("total") or 0
+    found = {p.get("externalPath"): p for p in first.get("jobPostings") or []}
+    if total == WORKDAY_CAP:
+        choices = [f for f in flat_facets(first.get("facets")) if f["name"] not in facets and len(f["groups"]) > 1
+                   and f["covers"] >= WORKDAY_CAP / 2]
+        expected = expected or expected_total(choices)
+        choices.sort(key=lambda f: (f["covers"] < expected * CLOSE_ENOUGH, split_cost(f)))
+        for facet in choices[:3]:
+            for group, size in facet["groups"].items():
+                part, _ = workday_read(session, page_url, {**facets, facet["name"]: [group]}, size)
+                found.update(part)
+            if len(found) >= expected * CLOSE_ENOUGH:
+                return found, expected
+    for offset in range(WORKDAY_PAGE, total, WORKDAY_PAGE):
+        page = workday_page(session, page_url, facets, offset).get("jobPostings") or []
         if not page:
             break
-        postings.extend(page)
-        offset += WORKDAY_PAGE
-    return postings, total, first.get("facets") or []
+        found.update({p.get("externalPath"): p for p in page})
+    return found, expected or total
 
 
-def split_facet(facets):
-    choices = []
-    for facet in facets:
-        values = facet.get("values") or []
-        if not values or not all("id" in v and "count" in v for v in values):
-            continue
-        if max(v["count"] for v in values) < WORKDAY_CAP:
-            choices.append(facet)
-    return min(choices, key=lambda f: len(f["values"]), default=None)
-
-
-def us_facet(facets):
+def us_group(facets):
     for facet in facets or []:
         for value in facet.get("values") or []:
             if "values" in value:
-                found = us_facet([value])
-                if found:
-                    return found
-            elif US_PLACE.fullmatch((value.get("descriptor") or "").strip()) and "id" in value:
-                return {facet.get("facetParameter"): [value["id"]]}
+                nested = us_group([value])
+                if nested:
+                    return nested
+            elif "id" in value and US_NAME.fullmatch((value.get("descriptor") or "").strip()):
+                return {facet["facetParameter"]: [value["id"]]}
     return None
 
 
-def workday_search(session, page_url, facets):
-    found = {}
-    for search in TECH_SEARCHES:
-        offset = 0
-        while True:
-            time.sleep(WORKDAY_DELAY)
-            payload = {"appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset, "searchText": search}
-            data = workday_request(session, "POST", page_url, payload)
-            page = data.get("jobPostings") or []
-            for posting in page:
-                found.setdefault(posting.get("externalPath"), posting)
-            offset += WORKDAY_PAGE
-            if not page or offset >= (data.get("total") or 0):
-                break
-    return list(found.values())
-
-
-def workday_list(session, page_url, targeted=False):
+def workday_list(session, page_url):
     company = page_url.split("/")[-3]
-    if targeted:
-        time.sleep(WORKDAY_DELAY)
-        first = workday_request(session, "POST", page_url, {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": 0, "searchText": ""})
-        if (first.get("total") or 0) >= WORKDAY_CAP:
-            postings = workday_search(session, page_url, us_facet(first.get("facets")) or {})
-            print(f"  {company}: big board, searched US tech words and found {len(postings)} jobs", flush=True)
-            return postings
-    postings, total, facets = workday_pages(session, page_url, {})
-    if total != WORKDAY_CAP:
-        return postings
-    facet = split_facet(facets)
-    if facet is None:
-        last = postings[-1].get("postedOn") if postings else "nothing"
-        print(f"  {company}: list stopped at {len(postings)} jobs and can't be split, the last one says: {last}", flush=True)
-        return postings
-    found = {p.get("externalPath"): p for p in postings}
-    for value in facet["values"]:
-        part, _, _ = workday_pages(session, page_url, {facet["facetParameter"]: [value["id"]]})
-        for posting in part:
-            found.setdefault(posting.get("externalPath"), posting)
-    print(f"  {company}: list is capped at {WORKDAY_CAP}, split by {facet['facetParameter']} into {len(facet['values'])} parts, found {len(found)} jobs", flush=True)
+    first = workday_page(session, page_url, {}, 0)
+    facets = first.get("facets")
+    size = first.get("total") or 0
+    if size == WORKDAY_CAP:
+        size = expected_total(flat_facets(facets))
+    only_us = us_group(facets) if size >= WORKDAY_HUGE else None
+    if size >= WORKDAY_CAP:
+        print(f"  {company}: big board, about {size} jobs, reading {'only the US ones' if only_us else 'all of them'}...", flush=True)
+    found, expected = workday_read(session, page_url, only_us or {})
+    if size >= WORKDAY_CAP:
+        print(f"  {company}: read {len(found)} of about {expected} jobs", flush=True)
     return list(found.values())
 
 
@@ -225,7 +230,7 @@ def workday_detail(session, detail_url):
     return location or None, to_iso(info.get("startDate"))
 
 
-def workday_board(token, targeted=False):
+def workday_board(token):
     tenant, server, site = [part.strip() for part in token.split("|")]
     host = f"https://{tenant}.{server}.myworkdayjobs.com"
     api = f"{host}/wday/cxs/{tenant}/{site}"
@@ -235,7 +240,7 @@ def workday_board(token, targeted=False):
     session = workday_session(host, site)
     jobs = []
     to_date = []
-    for posting in workday_list(session, f"{api}/jobs", targeted):
+    for posting in workday_list(session, f"{api}/jobs"):
         path = posting.get("externalPath") or ""
         job_id = prefix + path
         old_location, old_published = known.get(job_id, (None, None))
@@ -250,7 +255,7 @@ def workday_board(token, targeted=False):
             "posted_note": "30+ days" if too_old and old_published is None else None,
         }
         jobs.append(job)
-        needs_places = MANY_PLACES.match(job["location"] or "")
+        needs_places = not job["location"] or MANY_PLACES.match(job["location"])
         if too_old or (job["published"] is not None and not needs_places):
             continue
         verdict, _ = check_title(rules, job["title"] or "")
@@ -304,10 +309,7 @@ def fetch_company(row):
     if fetcher is None:
         return [], f"no fetcher for ats '{row['ats']}' yet"
     try:
-        if fetcher is workday_board:
-            jobs = list(workday_board(row["token"].strip(), row.get("tags") == "discovered"))
-        else:
-            jobs = list(fetcher(row["token"].strip()))
+        jobs = list(fetcher(row["token"].strip()))
     except (requests.HTTPError, WorkdayError) as e:
         code = e.status_code if isinstance(e, WorkdayError) else e.response.status_code
         if code in (429, 503):
