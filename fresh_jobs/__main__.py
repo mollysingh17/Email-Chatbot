@@ -9,6 +9,7 @@ from fresh_jobs.descriptions import describe
 from fresh_jobs.filters import WORKDAY_ADDRESS, tidy_place
 from fresh_jobs.judge import trim
 from fresh_jobs.picks import checked_jobs, final_picks
+from fresh_jobs.reposts import job_key, load_history, oldest_day, repost_label
 from fresh_jobs.sorter import sort_flags
 from fresh_jobs.store import connect, now, save_company, save_error
 
@@ -105,17 +106,14 @@ def merge_copies(picks):
             merged[key]["check"] = job["check"]
         if job["date_key"] > merged[key]["date_key"]:
             merged[key]["date_key"], merged[key]["date_label"] = job["date_key"], job["date_label"]
+        merged[key]["oldest"] = min(merged[key]["oldest"], job["oldest"])
     return list(merged.values())
-
-
-REQUISITION = re.compile(r"https://([^.]+)\.wd\d+\.myworkdayjobs\.com/.*_([^_/]*?\d[^_/]*?)(?:-\d{1,2})?/?$")
 
 
 def merge_requisitions(jobs):
     merged = {}
     for job in jobs:
-        match = REQUISITION.match(job["url"])
-        key = match.groups() if match else job["url"]
+        key = job_key(job["url"]) or job["url"]
         if key not in merged:
             merged[key] = job
             continue
@@ -125,6 +123,7 @@ def merge_requisitions(jobs):
             first["check"] = job["check"]
         if job["date_key"] > first["date_key"]:
             first["date_key"], first["date_label"] = job["date_key"], job["date_label"]
+        first["oldest"] = min(first["oldest"], job["oldest"])
     return list(merged.values())
 
 
@@ -143,19 +142,22 @@ def new():
     no_text = sum(1 for j in recent if not j["description"])
     unjudged = sum(1 for j in recent if j["description"] and not j["desc_verdict"])
     keeps = [j for j in recent if j["desc_verdict"] == "keep"]
+    history = load_history()
     for job in keeps:
+        job["oldest"] = oldest_day(job, history)
         if job["check"]["area"] not in AREA_ORDER:
             job["check"] = dict(job["check"], area="Unknown")
     keeps = merge_requisitions(merge_copies(keeps))
     keeps.sort(key=lambda j: j["date_key"], reverse=True)
     keeps.sort(key=lambda j: AREA_ORDER.index(j["check"]["area"]))
-    print(f"{len(keeps)} new jobs in the last {label}")
+    reposts = sum(1 for job in keeps if repost_label(job))
+    print(f"{len(keeps)} new jobs in the last {label}" + (f" ({reposts} are reposts)" if reposts else ""))
     area = None
     for job in keeps:
         if job["check"]["area"] != area:
             area = job["check"]["area"]
             print(f"\n== {area} ==")
-        print(f"{job['date_label']}  {job['company']}: {job['title']}  ({where(job)})")
+        print(f"{job['date_label']}  {job['company']}: {job['title']}  ({where(job)}){repost_label(job)}")
         print(f"            {job['url']}")
     if waiting:
         print(f"\n{waiting} jobs still need the title AI, run: python -m fresh_jobs sort")

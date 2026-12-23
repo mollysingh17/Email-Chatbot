@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1408 192" preserveAspectRatio="none">
+<path d="M0 0L220 0L196 128Z" fill="#fff" fill-opacity="0.62" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M0 0L196 128L0 62Z" fill="#fff" fill-opacity="0.35" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M220 0L439 0L196 128Z" fill="#fff" fill-opacity="0.31" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M439 0L425 125L196 128Z" fill="#6fb8ff" fill-opacity="0.10" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M439 0L649 0L544 94Z" fill="#9a8bff" fill-opacity="0.08" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M439 0L544 94L425 125Z" fill="#fff" fill-opacity="0.12" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M649 0L872 0L766 99Z" fill="#fff" fill-opacity="0.25" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M649 0L766 99L544 94Z" fill="#7fe0ff" fill-opacity="0.25" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M872 0L1042 0L766 99Z" fill="#fff" fill-opacity="0.26" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1042 0L1017 60L766 99Z" fill="#9a8bff" fill-opacity="0.31" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1042 0L1271 0L1017 60Z" fill="#fff" fill-opacity="0.24" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1271 0L1164 80L1017 60Z" fill="#9a8bff" fill-opacity="0.18" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1271 0L1408 0L1408 126Z" fill="#9a8bff" fill-opacity="0.36" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1271 0L1408 126L1164 80Z" fill="#6fb8ff" fill-opacity="0.14" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M0 62L196 128L0 192Z" fill="#fff" fill-opacity="0.23" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M196 128L242 192L0 192Z" fill="#fff" fill-opacity="0.62" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M196 128L425 125L242 192Z" fill="#fff" fill-opacity="0.61" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M425 125L350 192L242 192Z" fill="#9a8bff" fill-opacity="0.08" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M425 125L544 94L350 192Z" fill="#9a8bff" fill-opacity="0.23" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M544 94L649 192L350 192Z" fill="#7fe0ff" fill-opacity="0.12" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M544 94L766 99L749 192Z" fill="#fff" fill-opacity="0.34" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M544 94L749 192L649 192Z" fill="#7fe0ff" fill-opacity="0.12" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M766 99L1017 60L749 192Z" fill="#6fb8ff" fill-opacity="0.27" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1017 60L1024 192L749 192Z" fill="#6fb8ff" fill-opacity="0.35" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1017 60L1164 80L1024 192Z" fill="#fff" fill-opacity="0.23" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1164 80L1150 192L1024 192Z" fill="#fff" fill-opacity="0.16" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1164 80L1408 126L1150 192Z" fill="#9a8bff" fill-opacity="0.34" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+<path d="M1408 126L1408 192L1150 192Z" fill="#9a8bff" fill-opacity="0.15" stroke="#fff" stroke-opacity=".4" vector-effect="non-scaling-stroke"/>
+</svg>

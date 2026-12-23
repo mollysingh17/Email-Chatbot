@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 
 DB_PATH = "jobs.db"
 EXTRA_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at", "posted_note", "description", "description_at",
-                 "desc_verdict", "desc_reason", "desc_facts", "desc_model", "desc_at", "country"]
+                 "desc_verdict", "desc_reason", "desc_facts", "desc_model", "desc_at", "country",
+                 "first_published"]
 
 
 def now():
@@ -58,21 +59,23 @@ def save_company(db, company, jobs, seen_at):
         title = unescape(job["title"])
         location = unescape(job["location"])
         exists = db.execute(
-            "SELECT 1 FROM jobs WHERE ats = ? AND job_id = ?", (job["ats"], job["job_id"])
+            "SELECT published, first_published FROM jobs WHERE ats = ? AND job_id = ?", (job["ats"], job["job_id"])
         ).fetchone()
+        dates = [job["published"]] + (list(exists) if exists else [])
+        first_published = min((d for d in dates if d), default=None)
         if exists:
             db.execute(
                 """UPDATE jobs SET title = ?, location = ?, url = ?, published = ?, posted_note = ?,
-                   last_seen = ?, closed_at = NULL WHERE ats = ? AND job_id = ?""",
-                (title, location, job["url"], job["published"], job.get("posted_note"), seen_at,
+                   first_published = ?, last_seen = ?, closed_at = NULL WHERE ats = ? AND job_id = ?""",
+                (title, location, job["url"], job["published"], job.get("posted_note"), first_published, seen_at,
                  job["ats"], job["job_id"]),
             )
         else:
             db.execute(
                 """INSERT INTO jobs (ats, job_id, company, title, location, url, published, posted_note,
-                   first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   first_published, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (job["ats"], job["job_id"], company, title, location, job["url"],
-                 job["published"], job.get("posted_note"), seen_at, seen_at),
+                 job["published"], job.get("posted_note"), first_published, seen_at, seen_at),
             )
             new += 1
     previous = db.execute(
