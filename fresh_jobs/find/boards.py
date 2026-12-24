@@ -4,16 +4,24 @@ import re
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
 import requests
 from curl_cffi import requests as browser_requests
 
 from fresh_jobs.choose.filters import check_title, load_rules
 from fresh_jobs.store import DB_PATH, SETTINGS
+from shared import runs
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; fresh-jobs/0.2)"}
 DELAY_SECONDS = 1.0
 ORACLE_PAGE = 200
+EIGHTFOLD_PAGE = 10
+EIGHTFOLD_DELAY = 0.5
+EIGHTFOLD_SLOW = 8
+EIGHTFOLD_TRIES = 8
+EIGHTFOLD_OLD_DAYS = 30
+EIGHTFOLD_ENTRY = re.compile(r"/careers/job/(\d+)-?([^?<]*)[^<]*</loc>.*?<lastmod>(\d{4}-\d\d-\d\d)", re.S)
 WORKDAY_PAGE = 20
 WORKDAY_DELAY = 0.5
 WORKDAY_TRIES = 5
@@ -30,8 +38,14 @@ MANY_PLACES = re.compile(r"^\d+ locations?$", re.I)
 WATCHLIST = SETTINGS / "watchlist.csv"
 
 
+def pause(seconds):
+    time.sleep(seconds)
+    runs.count(paused_seconds=seconds)
+
+
 def get(url, timeout=20):
-    time.sleep(DELAY_SECONDS)
+    pause(DELAY_SECONDS)
+    runs.count(requests=1)
     response = requests.get(url, headers=HEADERS, timeout=timeout)
     response.raise_for_status()
     return response.json()
@@ -77,7 +91,8 @@ def lever_board(token):
 
 
 def ashby_page(path):
-    time.sleep(DELAY_SECONDS)
+    pause(DELAY_SECONDS)
+    runs.count(requests=1)
     response = requests.get(f"https://jobs.ashbyhq.com/{path}", headers=HEADERS, timeout=20)
     response.raise_for_status()
     start = response.text.index(ASHBY_DATA) + len(ASHBY_DATA)
@@ -143,6 +158,105 @@ def oracle_board(token):
         offset += ORACLE_PAGE
 
 
+class Eightfold:
+    def __init__(self, token):
+        self.host, self.domain = token.split("|")
+        self.delay = EIGHTFOLD_DELAY
+        self.older_api = False
+
+    def get(self, path):
+        for left in range(EIGHTFOLD_TRIES - 1, -1, -1):
+            pause(self.delay)
+            runs.count(requests=1)
+            try:
+                response = requests.get(f"https://{self.host}{path}domain={self.domain}", headers=HEADERS, timeout=60)
+            except (requests.ConnectionError, requests.Timeout):
+                if not left:
+                    raise
+                runs.count(retries=1)
+                continue
+            if response.status_code != 429 and response.status_code < 500:
+                self.delay = max(EIGHTFOLD_DELAY, self.delay * 0.9)
+                break
+            runs.count(retries=1)
+            if response.status_code == 429:
+                self.delay = EIGHTFOLD_SLOW
+        response.raise_for_status()
+        return response
+
+    def ask(self, path, older_path):
+        if not self.older_api:
+            try:
+                return self.get(path).json()["data"]
+            except requests.HTTPError as error:
+                if error.response.status_code != 403:
+                    raise
+                self.older_api = True
+        return self.get(older_path).json()
+
+    def page(self, start):
+        found = self.ask(f"/api/pcsx/search?query=&start={start}&sort_by=timestamp&",
+                         f"/api/apply/v2/jobs?start={start}&num={EIGHTFOLD_PAGE}&sort_by=timestamp&")
+        return found["count"], [self.job(posting) for posting in found["positions"]]
+
+    def details(self, job_id):
+        number = job_id.split(":")[1]
+        return self.ask(f"/api/pcsx/position_details?position_id={number}&", f"/api/apply/v2/jobs/{number}?")
+
+    def job(self, posting):
+        posted = posting.get("postedTs") or posting.get("t_create")
+        return self.row(posting["id"], posting["name"], all_places(None, posting["locations"] or []),
+                        to_iso(posted * 1000) if posted else None)
+
+    def row(self, number, title, location, published, note=None):
+        return {"job_id": f"{self.host}:{number}", "title": title, "location": location,
+                "url": f"https://{self.host}/careers/job/{number}", "published": published, "posted_note": note}
+
+    def listed(self):
+        text = self.get("/careers/sitemap.xml?").text
+        return {f"{self.host}:{number}": (unquote(title).replace("-", " "), day)
+                for entry in text.split("<url>") for number, title, day in EIGHTFOLD_ENTRY.findall(entry)}
+
+    def saved(self):
+        if not DB_PATH.exists():
+            return {}
+        db = sqlite3.connect(DB_PATH, timeout=60)
+        rows = db.execute("SELECT job_id, title, location, published, posted_note FROM jobs WHERE ats = 'eightfold' "
+                          "AND job_id LIKE ?", (f"{self.host}:%",)).fetchall()
+        db.close()
+        return {row[0]: self.row(row[0].split(":")[1], *row[1:]) for row in rows}
+
+
+def eightfold_board(token):
+    site = Eightfold(token)
+    listed, saved = site.listed(), site.saved()
+    if not listed:
+        raise ValueError("the site's own job list came back empty")
+    old = (datetime.now(timezone.utc) - timedelta(days=EIGHTFOLD_OLD_DAYS)).isoformat()
+    found, start, total = {}, 0, 1
+    while start < total:
+        total, jobs = site.page(start)
+        unknown = [job for job in jobs if job["job_id"] not in saved and job["job_id"] not in found]
+        found.update({job["job_id"]: job for job in jobs})
+        start += EIGHTFOLD_PAGE
+        if not unknown or all((job["published"] or old) < old for job in jobs):
+            break
+    for job_id, (title, day) in listed.items():
+        if job_id in found:
+            continue
+        if job_id in saved:
+            found[job_id] = saved[job_id]
+        elif saved or day >= old[:10]:
+            try:
+                found[job_id] = site.job(site.details(job_id))
+            except requests.HTTPError as error:
+                if error.response.status_code != 404:
+                    raise
+        else:
+            found[job_id] = site.row(job_id.split(":")[1], title, "", to_iso(day), "30+ days")
+    return list(found.values())
+
+
 def listed_date(posted_on):
     match = POSTED_AGO.search(posted_on or "")
     if not match:
@@ -183,7 +297,9 @@ def workday_send(session, method, url, payload, read):
     problem = None
     for attempt in range(WORKDAY_TRIES):
         if attempt:
-            time.sleep(5 * 2 ** (attempt - 1))
+            pause(5 * 2 ** (attempt - 1))
+            runs.count(retries=1)
+        runs.count(requests=1)
         try:
             response = session.request(method, url, json=payload, timeout=30)
             if response.status_code == 200:
@@ -201,7 +317,7 @@ def workday_request(session, method, url, payload=None):
 
 
 def workday_page(session, page_url, facets, offset):
-    time.sleep(WORKDAY_DELAY)
+    pause(WORKDAY_DELAY)
     payload = {"appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset, "searchText": ""}
     return workday_request(session, "POST", page_url, payload)
 
@@ -295,7 +411,8 @@ def workday_list(session, page_url):
 
 
 def workday_detail(session, detail_url):
-    time.sleep(WORKDAY_DELAY)
+    pause(WORKDAY_DELAY)
+    runs.count(job_pages=1)
     try:
         info = workday_request(session, "GET", detail_url).get("jobPostingInfo") or {}
     except Exception:
@@ -361,6 +478,7 @@ BOARDS = {
     "ashby": ashby_board,
     "workday": workday_board,
     "oracle": oracle_board,
+    "eightfold": eightfold_board,
 }
 
 
@@ -385,17 +503,28 @@ def load_watchlist(path=WATCHLIST, discovered=True):
 
 
 def fetch_company(row):
-    fetcher = BOARDS.get(row["ats"].strip().lower())
+    ats, token = row["ats"].strip().lower(), row["token"].strip()
+    with runs.step("read board", f"{row['company']} ({ats}: {token})") as step:
+        jobs, error = read_board(row, ats, token, step)
+        step.note(system=ats, jobs=len(jobs))
+        return jobs, error
+
+
+def read_board(row, ats, token, step):
+    fetcher = BOARDS.get(ats)
     if fetcher is None:
+        step.fail(ValueError(f"no fetcher for ats '{row['ats']}' yet"))
         return [], f"no fetcher for ats '{row['ats']}' yet"
     try:
-        jobs = list(fetcher(row["token"].strip()))
+        jobs = list(fetcher(token))
     except (requests.HTTPError, WorkdayError) as e:
+        step.fail(e)
         code = e.status_code if isinstance(e, WorkdayError) else e.response.status_code
         if code in (429, 503):
             return [], f"HTTP {code} (site is blocking or rate limiting us, try again later)"
         return [], f"HTTP {code} (check the token)"
     except Exception as e:
+        step.fail(e)
         return [], type(e).__name__
     for job in jobs:
         job["company"] = row["company"]

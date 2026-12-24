@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 from fresh_jobs.choose.picks import checked_jobs
 from fresh_jobs.store import connect, save_verdict
+from shared import runs
 
 load_dotenv()
 
@@ -78,6 +79,13 @@ SCHEMA = {
 _client = None
 
 
+def read_results(message):
+    if message.stop_reason != "end_turn":
+        raise RuntimeError(f"Claude stopped early ({message.stop_reason})")
+    text = next(b.text for b in message.content if b.type == "text")
+    return json.loads(text)["results"]
+
+
 def ask_claude(batch):
     global _client
     if _client is None:
@@ -86,17 +94,14 @@ def ask_claude(batch):
         f"{number}. {title} (posted by: {', '.join(sorted(companies))})"
         for number, (title, companies) in enumerate(batch, start=1)
     )
-    response = _client.messages.create(
+    return runs.ask(
+        _client, "sort titles", f"{len(batch)} titles from {batch[0][0]}", read_results,
         model=MODEL,
         max_tokens=16000,
         system=INSTRUCTIONS,
         messages=[{"role": "user", "content": listing}],
         output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
     )
-    if response.stop_reason != "end_turn":
-        raise RuntimeError(f"Claude stopped early ({response.stop_reason})")
-    text = next(b.text for b in response.content if b.type == "text")
-    return json.loads(text)["results"], response.usage
 
 
 def flagged_jobs(db):
@@ -158,6 +163,7 @@ def sort_flags():
                     dropped += len(group["jobs"])
             db.commit()
             print(f"  [{done}/{len(batches)}] {len(batch)} titles done", flush=True)
+    runs.note(sorted_jobs=len(jobs), sorted_titles=len(titles), sort_kept=kept, sort_dropped=dropped, sort_failed=missing)
     print(f"AI kept {kept} jobs, dropped {dropped}, skipped {missing} (will retry next run)")
     print(f"Tokens: {tokens_in} in, {tokens_out} out")
     print(f"Cost: about ${(tokens_in * 0.10 + tokens_out * 0.50) / 1_000_000:.2f}")

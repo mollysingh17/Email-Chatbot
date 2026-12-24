@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.choose.sorter import PROFILE
 from fresh_jobs.store import DATA, SETTINGS, connect, save_judgment
+from shared import runs
 
 load_dotenv()
 
@@ -236,8 +237,7 @@ def read_facts(message):
 
 
 def ask_claude(job, effort=EFFORT):
-    response = client().messages.create(**request_params(job, effort))
-    return read_facts(response), response.usage
+    return runs.ask(client(), "judge job", f"{job['ats']}: {job['job_id']}", read_facts, **request_params(job, effort))
 
 
 INTERN_WORD = re.compile(r"\bintern|\bco-?op\b|summer", re.I)
@@ -425,7 +425,9 @@ def collect_batch(db, picks):
             if result.result.type != "succeeded":
                 raise RuntimeError(result.result.type)
             message = result.result.message
-            facts = read_facts(message)
+            with runs.step("judge job (batch)", f"{group[0]['ats']}: {group[0]['job_id']}", kind="ai") as step:
+                step.answer(message, request_params(group[0]), share=0.5)
+                facts = read_facts(message)
         except Exception as e:
             failed += len(group)
             print(f"  failed: {group[0]['company']}: {group[0]['title']} ({e})")
@@ -440,6 +442,7 @@ def collect_batch(db, picks):
         dropped += d
     db.commit()
     BATCH_FILE.unlink()
+    runs.note(judge_kept=kept, judge_dropped=dropped, judge_failed=failed)
     print(f"Kept {kept}, dropped {dropped}" + (f", {failed} failed (the next run tries them again)" if failed else ""))
     print(f"Tokens: {tokens_in} in, {cache_read} read from cache, {cache_write} written to cache, {tokens_out} out")
     cost = (tokens_in * 0.10 + cache_read * 0.01 + cache_write * 0.125 + tokens_out * 0.50) / 2 / 1_000_000
@@ -516,6 +519,7 @@ def judge():
     db.commit()
     sample_ids = {j["job_id"] for j in todo} if SAMPLE or REDO_REASONS else None
     todo = [j for j in todo if not code_drop(j["description"])]
+    runs.note(dropped_before_ai=skipped, judged_jobs=len(todo))
     print(f"Dropped {skipped} jobs in code (pay starts at ${PAY_FLOOR // 1000}k+ or clearly needs 3+ years), no AI needed")
     groups = group_copies(todo)
     print(f"{len(todo)} jobs to judge ({len(groups)} unique postings, copies share one answer) with {MODEL}, effort {EFFORT}"
@@ -550,6 +554,7 @@ def judge():
                 second_looks += 1
                 rescued += decide(facts, group[0]["description"])[0] == "keep"
     print(f"Kept {kept}, dropped {dropped}" + (f", {failed} failed (the next run tries them again)" if failed else ""))
+    runs.note(judge_kept=kept, judge_dropped=dropped, judge_failed=failed, second_looks=second_looks, rescued=rescued)
     print(f"Second looks: {second_looks} postings asked again at medium effort, {rescued} changed to keep")
     print(f"Tokens: {tokens_in} in, {cache_read} read from cache, {cache_write} written to cache, {tokens_out} out")
     cost = (tokens_in * 0.10 + cache_read * 0.01 + cache_write * 0.125 + tokens_out * 0.50) / 1_000_000

@@ -9,10 +9,11 @@ import requests
 from curl_cffi import requests as browser_requests
 
 from fresh_jobs.find import vc
-from fresh_jobs.find.boards import BOARDS, WORKDAY_PAGE, load_watchlist, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import BOARDS, EIGHTFOLD_PAGE, WORKDAY_PAGE, Eightfold, load_watchlist, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import check_location, check_title, load_rules
 from fresh_jobs.store import SETTINGS, connect, now
 from fresh_jobs.find.vc import board_from_link, squash
+from shared import runs
 
 SIMPLIFY = {
     "simplify new grad": "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json",
@@ -24,6 +25,7 @@ LOOKUP_WORKERS = 32
 CHECK_WORKERS = 24
 COPY_WORKERS = 12
 SAVE_EVERY = 100
+EIGHTFOLD_CHECK_JOBS = 100
 WORKDAY_SEARCHES = ["", "software", "engineer", "developer", "data", "firmware"]
 US_PLACE = re.compile(r"(United States( of America)?|USA|US)", re.I)
 TECH_TITLE = re.compile(r"\b(engineer|engineering|developer|software|firmware|embedded|programmer|scientist|SWE|SDE)\b", re.I)
@@ -90,6 +92,7 @@ def save_boards(db, boards):
                     board["last_posted"], now()))
         added += 1
     db.commit()
+    runs.count(new_boards=added)
     return added
 
 
@@ -234,6 +237,16 @@ def workday_sample(token, rules):
     return total, list(jobs.values())
 
 
+def eightfold_sample(token, rules):
+    site, jobs = Eightfold(token), []
+    for start in range(0, EIGHTFOLD_CHECK_JOBS, EIGHTFOLD_PAGE):
+        total, page = site.page(start)
+        jobs += page
+        if not page or any(fits(rules, job) for job in page):
+            break
+    return total, jobs
+
+
 def fits(rules, job):
     verdict, reason = check_title(rules, job["title"] or "")
     clear = verdict == "keep" or (verdict == "flag" and ((reason or "").startswith(ROLE_FLAGS) or bool(TECH_TITLE.search(job["title"] or ""))))
@@ -258,6 +271,8 @@ def check_board(rules, row):
     try:
         if row["ats"] == "workday":
             total, jobs = workday_sample(row["token"], rules)
+        elif row["ats"] == "eightfold":
+            total, jobs = eightfold_sample(row["token"], rules)
         else:
             jobs = list(BOARDS[row["ats"]](row["token"]))
             total = len(jobs)
@@ -337,6 +352,7 @@ def check_boards(db):
             db.commit()
             if done % 200 == 0:
                 print(f"  {done}/{len(rows)} checked", flush=True)
+    runs.note(boards_checked=len(rows), **{f"boards_{status.replace(' ', '_')}": count for status, count in counts.items()})
     print("  " + ", ".join(f"{status} {count}" for status, count in counts.most_common()), flush=True)
     if reasons:
         print("  Why they are broken: " + ", ".join(f"{reason} {count}" for reason, count in reasons.most_common()))
@@ -428,7 +444,7 @@ def write_company_list(db):
 def turn_off_copies(db):
     groups = defaultdict(list)
     for board in load_boards(db):
-        if board["ats"] != "workday" and squash(board["company"]):
+        if board["ats"] not in ("workday", "eightfold") and squash(board["company"]):
             groups[squash(board["company"])].append(board)
     groups = [group for group in groups.values() if len(group) > 1]
     todo = [board for group in groups for board in group]
@@ -447,6 +463,7 @@ def turn_off_copies(db):
             turned_on += 1
             print(f"  {board['company']}: {board['ats']} {board['token']} has its own jobs now, turned back on")
     db.commit()
+    runs.note(boards_compared=len(todo), copies_off=turned_off, copies_on=turned_on)
     print(f"  {len(todo)} boards compared, {turned_off} copies off, {turned_on} turned back on, {closed} repeated jobs closed", flush=True)
 
 
@@ -458,6 +475,7 @@ def watch_boards(db):
     for row in added[:15]:
         print(f"  {row['fit_jobs']:>4} of {row['open_jobs']:>4} jobs could fit  {row['company']} ({row['ats']}: {row['token']})")
     total = db.execute("SELECT COUNT(*) FROM companies WHERE status = 'watch'").fetchone()[0]
+    runs.note(boards_added_to_sync=len(added), boards_in_sync=total)
     print(f"  {len(added)} boards added to your sync, {total} discovered boards in it now")
     print(f"  {write_company_list(db)} companies in company_list")
 
@@ -474,5 +492,6 @@ def discover():
     for number, (title, step) in enumerate(steps, 1):
         started = time.time()
         print(f"\n[{number}/{len(steps)}] {title}", flush=True)
-        step(db)
+        with runs.step(title):
+            step(db)
         print(f"  took {(time.time() - started) / 60:.1f} min", flush=True)
