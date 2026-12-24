@@ -1,22 +1,19 @@
 import html
+import json
 import re
-import sys
 import threading
 import time
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse
 
 import requests
 
-from fresh_jobs.discover import save_boards
-from fresh_jobs.store import connect, now
-
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; fresh-jobs/0.3; personal job search)"}
 VC_DELAY = 0.5
-WORKERS = 32
-SAVE_EVERY = 100
-MAX_PAGES = 60
+VC_AT_ONCE = 4
+JOB_PAGE_DELAY = 1.0
+SITE_TIMEOUT = 12
+MAX_PAGES = 200
 VCS = {
     "sequoia": ("https://sequoiacap.com/sitemap.xml", r"<loc>(https://sequoiacap\.com/companies/([^</]+))", None),
     "accel": ("https://www.accel.com/sitemap.xml", r"<loc>(https://(?:www\.)?accel\.com/companies/([^</]+))", None),
@@ -43,7 +40,14 @@ OTHER_ATS = re.compile(r"workable\.com|rippling\.com|smartrecruiters\.com|bamboo
 CAREERS = re.compile(r"career|\bjobs?\b|join|hiring|open-?(?:roles|positions)|work-(?:with|at)-|opportunit", re.I)
 ANCHOR = re.compile(r'<a\b[^>]*?href=["\']?([^"\'\s>]+)[^>]*>(.*?)</a>', re.S | re.I)
 FILES = re.compile(r"\.(?:svg|png|ico|css|js|xml|json|woff2?|webp|avif|jpe?g|pdf)(?:\?|$)", re.I)
-host_locks = {host: threading.Lock() for host in VC_HOSTS}
+INDEX_FACETS = re.compile(r'id="startup-jobs-facets"[^>]*>([^<]+)<')
+LINK = re.compile(r'href="(https?://[^"]+)"')
+A16Z_NAME = re.compile(r"<title>\s*(?:Jobs at )?(.+?)(?: Jobs| Careers)?\s*(?:\||</title>)", re.I)
+A16Z_TIME = re.compile(r'<time dateTime="(\d{4}-\d{2}-\d{2})', re.I)
+A16Z_OTHER = re.compile(r"gh_jid=|workable\.com|rippling\.com|smartrecruiters\.com|comeet\.com|jobs\.gem\.com", re.I)
+GREYLOCK_ROW = re.compile(r'uppercase">([^<]+)</span>|href="(https?://[^"]+)"[^>]*data-external="true"')
+NOT_APPLY = re.compile(r"^https?://(?:www\.)?(?:greylock|linkedin|facebook|x|twitter|instagram|youtube)\.com(?:/|$)", re.I)
+host_slots = {host: threading.Semaphore(VC_AT_ONCE) for host in VC_HOSTS}
 
 
 def host_of(url):
@@ -58,7 +62,7 @@ def is_vc(host):
 
 
 def fetch_vc(url):
-    with host_locks[host_of(url)]:
+    with host_slots[host_of(url)]:
         time.sleep(VC_DELAY)
         response = requests.get(url, headers=HEADERS, timeout=60)
     response.raise_for_status()
@@ -69,7 +73,7 @@ def fetch_site(url):
     if is_vc(host_of(url)):
         return None
     try:
-        response = requests.get(url, headers=HEADERS, timeout=12)
+        response = requests.get(url, headers=HEADERS, timeout=SITE_TIMEOUT)
     except (requests.RequestException, ValueError):
         return None
     is_page = "html" in response.headers.get("content-type", "html")
@@ -83,6 +87,104 @@ def words(name):
 
 def squash(name):
     return "".join(words(name))
+
+
+def boards_in(text):
+    text = html.unescape(text).replace("\\/", "/").replace("\\u002F", "/")
+    found = []
+    for ats, pattern in BOARD_LINKS:
+        skip = NOT_BOARDS - {"jobs"} if ats == "workday" else NOT_BOARDS
+        for match in pattern.finditer(text):
+            token = "|".join(match.groups())
+            if token.split("|")[-1].lower() not in skip and (ats, token) not in found:
+                found.append((ats, token))
+    return found
+
+
+def board_from_link(url):
+    return next(iter(boards_in(url or "")), None)
+
+
+def get(session, url, params=None):
+    time.sleep(JOB_PAGE_DELAY)
+    response = session.get(url, params=params, headers=HEADERS, timeout=60)
+    response.raise_for_status()
+    return response
+
+
+def index_company(company):
+    try:
+        reply = get(requests, "https://www.indexventures.com/startup-jobs-search", {"companies": company, "page": 1}).json()
+        jobs = [hit["_source"] for hit in reply["hits"]["hits"]]
+    except (requests.RequestException, ValueError, KeyError) as error:
+        return company, [], str(error)[:100]
+    return company, [(company, job.get("job_application_url_filter"), (job.get("last_published_at_filter") or "")[:10])
+                     for job in jobs], None
+
+
+def read_index():
+    text = get(requests, "https://www.indexventures.com/startup-jobs/").text
+    facets = json.loads(INDEX_FACETS.search(text).group(1))
+    companies = [bucket["key"] for bucket in facets["companies"]["buckets"]]
+    return read_pages("index ventures", companies, index_company)
+
+
+def read_greylock():
+    session = requests.Session()
+    before = set()
+    found = []
+    for page in range(1, MAX_PAGES + 1):
+        text = get(session, "https://greylock.com/jobs/portfolio-jobs/", {"page": page}).text
+        company = ""
+        rows = []
+        for name, link in GREYLOCK_ROW.findall(text):
+            if name:
+                company = html.unescape(name)
+            elif not NOT_APPLY.search(link):
+                rows.append((company, html.unescape(link), ""))
+        links = {row[1] for row in rows}
+        if not links - before:
+            return found
+        before |= links
+        found.extend(rows)
+    print(f"  greylock: stopped at {MAX_PAGES} pages, there may be more", flush=True)
+    return found
+
+
+def a16z_company(url):
+    try:
+        text = get(requests, url).text
+    except requests.RequestException as error:
+        return url, [], str(error)[:100]
+    name = A16Z_NAME.search(text)
+    company = html.unescape(name.group(1)) if name else url.split("/")[-1]
+    posted = max(A16Z_TIME.findall(text), default="")
+    links = {html.unescape(link) for link in LINK.findall(text)}
+    return url, [(company, link, posted) for link in links if board_from_link(link) or A16Z_OTHER.search(link)], None
+
+
+def read_pages(name, pages, read_one):
+    print(f"  {name}: reading {len(pages)} companies...", flush=True)
+    rows = []
+    failed = []
+    with ThreadPoolExecutor(4) as pool:
+        for done, (page, found, error) in enumerate(pool.map(read_one, pages), 1):
+            rows.extend(found)
+            if error:
+                failed.append(page)
+            if done % 200 == 0:
+                print(f"  {name}: {done}/{len(pages)}", flush=True)
+    if failed:
+        print(f"  {name}: {len(failed)} companies failed, first ones: {', '.join(failed[:3])}", flush=True)
+    return rows
+
+
+def read_a16z():
+    sitemap = get(requests, "https://jobs.a16z.com/sitemap.xml").text
+    return read_pages("a16z", re.findall(r"<loc>(https://jobs\.a16z\.com/jobs/[^<]+)</loc>", sitemap), a16z_company)
+
+
+JOB_PAGES = {"index ventures": read_index, "greylock": read_greylock, "a16z": read_a16z}
 
 
 def read_vc(vc):
@@ -120,17 +222,6 @@ def company_website(url):
         if host and not is_vc(host) and not NOT_COMPANY.search(host) and not FILES.search(link):
             return html.unescape(link)
     return None
-
-
-def boards_in(text):
-    text = html.unescape(text).replace("\\/", "/").replace("\\u002F", "/")
-    found = []
-    for ats, pattern in BOARD_LINKS:
-        for match in pattern.finditer(text):
-            token = "|".join(match.groups())
-            if token.split("|")[-1].lower() not in NOT_BOARDS and (ats, token) not in found:
-                found.append((ats, token))
-    return found
 
 
 def careers_links(page):
@@ -239,79 +330,3 @@ def check_company(company):
 def display_name(name, ats, token, board):
     ours, theirs = squash(name), squash(token)
     return name if ours in theirs or theirs in ours or squash(board["name"]) in ours else board["name"]
-
-
-def save_progress(db, results):
-    boards = {}
-    for company, website, result, found in results:
-        vcs = company["vcs"]
-        if result == "name guess":
-            vcs = [f"{vc} (name guess)" for vc in vcs]
-        for ats, token, board in found:
-            boards[ats, token.lower()] = {"ats": ats, "token": token, "company": display_name(company["name"], ats, token, board),
-                                          "sources": ", ".join(vcs), "listings": board["listings"], "last_posted": board["last_posted"]}
-        db.execute("INSERT OR REPLACE INTO vc_companies VALUES (?, ?, ?, ?, ?, ?, ?)",
-                   (squash(company["name"]), company["name"], ", ".join(company["vcs"]), website, result,
-                    ", ".join(f"{ats}: {token}" for ats, token, _ in found), now()))
-    added = save_boards(db, boards, now())
-    db.commit()
-    return added
-
-
-def read_all_vcs():
-    companies = {}
-    with ThreadPoolExecutor(len(VCS)) as pool:
-        futures = {pool.submit(read_vc, vc): vc for vc in VCS}
-        for future in as_completed(futures):
-            vc = futures[future]
-            try:
-                found = future.result()
-            except requests.RequestException as error:
-                print(f"{vc}: ERROR {str(error)[:120]}", flush=True)
-                continue
-            print(f"{vc}: {len(found)} companies", flush=True)
-            for name, url in found.items():
-                company = companies.setdefault(squash(name), {"name": name, "url": url, "vcs": []})
-                if host_of(company["url"]) in VC_HOSTS and host_of(url) not in VC_HOSTS:
-                    company.update(name=name, url=url)
-                if vc not in company["vcs"]:
-                    company["vcs"].append(vc)
-    return companies
-
-
-def main():
-    limit = int(sys.argv[1]) if len(sys.argv) > 1 else None
-    db = connect()
-    save_boards(db, {}, now())
-    db.execute("CREATE TABLE IF NOT EXISTS vc_companies (key TEXT PRIMARY KEY, name TEXT, vcs TEXT, website TEXT, result TEXT, boards TEXT, checked_at TEXT)")
-    companies = read_all_vcs()
-    done_before = {row["key"] for row in db.execute("SELECT key FROM vc_companies WHERE result NOT LIKE 'error%'")}
-    todo = [company for key, company in sorted(companies.items()) if key not in done_before]
-    print(f"\n{len(companies)} different companies, {len(companies) - len(todo)} checked in an earlier run")
-    todo = todo[:limit] if limit else todo
-    print(f"Checking {len(todo)} companies...", flush=True)
-    results = []
-    added = 0
-    counts = Counter()
-    others = Counter()
-    with ThreadPoolExecutor(WORKERS) as pool:
-        futures = [pool.submit(check_company, company) for company in todo]
-        for done, future in enumerate(as_completed(futures), 1):
-            results.append(future.result())
-            result = results[-1][2]
-            counts["other job site" if result.startswith("other") else result] += 1
-            if result.startswith("other"):
-                others[result.removeprefix("other: ")] += 1
-            if done % SAVE_EVERY == 0:
-                added += save_progress(db, results)
-                results = []
-                print(f"  {done}/{len(todo)}, {counts['website']} boards from websites, {counts['name guess']} from name guesses", flush=True)
-    added += save_progress(db, results)
-    print(f"\n{added} new job boards added to the companies table")
-    for result, count in counts.most_common():
-        print(f"  {count:>5}  {result}")
-    print("Job sites with no reader yet: " + ", ".join(f"{site} {count}" for site, count in others.most_common(8)))
-
-
-if __name__ == "__main__":
-    main()
