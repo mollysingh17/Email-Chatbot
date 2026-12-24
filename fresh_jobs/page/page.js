@@ -1,5 +1,6 @@
 const AREAS = ["NYC", "NYC commute", "SF Bay", "SoCal", "DC area", "Remote US", "Other US", "Unknown"];
 const REASONS = ["Wrong kind of work", "Wrong place", "Too senior"];
+const FILLER = ["the", "inc", "incorporated", "llc", "corp", "corporation", "company", "co", "ltd", "limited", "holdings", "group"];
 const DAY = 24 * 60 * 60 * 1000;
 const byId = (id) => document.getElementById(id);
 
@@ -8,7 +9,9 @@ let picked = null;
 let area = "All";
 let tab = "new";
 let saving = false;
-let lastChange = null;
+let undoAction = null;
+let mine = [];
+let known = [];
 
 function make(tag, className, text) {
   const element = document.createElement(tag);
@@ -27,14 +30,31 @@ function shortDate(job) {
   return new Date(job.date).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
+function nameKey(name) {
+  const plain = name.normalize("NFD").replace(/[\u0300-\u036f'’.]/g, "").toLowerCase().replace(/&/g, " and ");
+  const words = plain.replace(/\(.*?\)/g, " ").match(/[\p{L}\p{N}]+/gu) || [plain];
+  const main = words.filter((word) => !FILLER.includes(word));
+  return (main.length ? main : words).join(" ");
+}
+
+function isMine(job) {
+  const keys = mine.map(nameKey);
+  return job.names.some((name) => keys.includes(nameKey(name)));
+}
+
+function isDated(name) {
+  return name === "new" || name === "companies";
+}
+
 function inTab(job, name) {
-  return name === "new" ? job.listed && ["", "saved"].includes(job.mark) : job.mark === name;
+  if (!isDated(name)) return job.mark === name;
+  return job.listed && ["", "saved"].includes(job.mark) && (name === "new" || isMine(job));
 }
 
 function matching(name) {
   const words = byId("search").value.trim().toLowerCase();
   const oldest = new Date(Date.now() - Number(byId("days").value) * DAY).toISOString().slice(0, 10);
-  return jobs.filter((job) => inTab(job, name) && (name !== "new" || job.date >= oldest) && `${job.company} ${job.title}`.toLowerCase().includes(words));
+  return jobs.filter((job) => inTab(job, name) && (!isDated(name) || job.date >= oldest) && `${job.company} ${job.title}`.toLowerCase().includes(words));
 }
 
 function showAreas(found) {
@@ -48,11 +68,20 @@ function showAreas(found) {
 function makeRow(job) {
   const row = make("button", "row", "");
   const text = make("span", "row-text", "");
-  text.append(make("span", "row-title", job.title), make("span", "row-company", job.company), make("span", "row-place", job.place));
+  const company = make("span", "row-company", job.company);
+  if (isMine(job)) {
+    const star = byId("connect").querySelector("svg").cloneNode(true);
+    star.setAttribute("class", "star");
+    star.setAttribute("role", "img");
+    star.setAttribute("aria-label", "My company");
+    star.removeAttribute("aria-hidden");
+    company.append(star);
+  }
+  text.append(make("span", "row-title", job.title), company, make("span", "row-place", job.place));
   if (job.repost) text.append(make("span", "repost", job.repost));
   if (tab === "no" && job.reason) text.append(make("span", "row-reason", job.reason));
   const day = make("span", "row-day", shortDate(job));
-  if (tab === "new" && job.mark === "saved") day.append(make("strong", "", "Saved"));
+  if (isDated(tab) && job.mark === "saved") day.append(make("strong", "", "Saved"));
   row.append(text, day);
   row.setAttribute("aria-pressed", job === picked);
   row.addEventListener("click", () => {
@@ -88,6 +117,8 @@ function showButtons(job) {
   byId("skip").hidden = job.mark === "no";
   byId("clear").hidden = !job.mark;
   byId("clear").textContent = job.mark === "saved" ? "Unsave" : "Move back to New";
+  byId("connect").setAttribute("aria-pressed", isMine(job));
+  byId("connect-text").textContent = isMine(job) ? "In My companies" : "Add to My companies";
 }
 
 function showJob(job) {
@@ -130,7 +161,43 @@ function makeTally() {
   return [tally];
 }
 
+function makeCompanies() {
+  const box = make("div", "my-companies", "");
+  const form = make("form", "", "");
+  const input = make("input", "", "");
+  input.id = "company-name";
+  input.placeholder = "Add a company";
+  input.setAttribute("aria-label", "Add a company");
+  input.setAttribute("list", "known");
+  const options = make("datalist", "", "");
+  options.id = "known";
+  options.append(...known.map((name) => new Option(name, name)));
+  form.append(input, options, make("button", "button pink", "Add"));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    addTyped(input.value.trim());
+  });
+  box.append(form);
+  const found = matching("companies");
+  const names = make("div", "names", "");
+  names.append(...[...mine].sort((a, b) => a.localeCompare(b)).map((name) => {
+    const button = make("button", "button", name);
+    const count = found.filter((job) => job.names.some((other) => nameKey(other) === nameKey(name))).length;
+    button.append(make("span", "", count), byId("close").querySelector("svg").cloneNode(true));
+    button.querySelector("svg").setAttribute("width", 11);
+    button.setAttribute("aria-label", `Remove ${name}`);
+    button.addEventListener("click", () => changeMine([], [name], `${name} removed from My companies`));
+    return button;
+  }));
+  if (mine.length) box.append(names);
+  return [box];
+}
+
 function emptyMessage() {
+  if (tab === "companies" && !mine.length) {
+    return "Add the companies where you know someone. Their jobs show up here and stay in New too.";
+  }
+  if (tab === "companies") return "No jobs at your companies match. Try more days, a different search or another area.";
   const nothingMarked = tab !== "new" && !jobs.some((job) => inTab(job, tab));
   return nothingMarked
     ? "Nothing here yet. Jobs you mark will show up in this tab."
@@ -149,18 +216,20 @@ function show(keepScroll = false) {
   showJob(visible.includes(picked) ? picked : visible[0] || null);
   const parts = makeGroups().flatMap(([name, list]) => [makeHeading(name, list.length), ...list.map(makeRow)]);
   if (!parts.length) parts.push(make("p", "message", emptyMessage()));
-  byId("list").replaceChildren(...(tab === "no" ? makeTally() : []), ...parts);
+  const top = tab === "no" ? makeTally() : tab === "companies" ? makeCompanies() : [];
+  byId("list").replaceChildren(...top, ...parts);
   byId("list").scrollTop = scroll;
 }
 
-function showToast(text, reasonsFor = null, canUndo = true) {
+function showToast(text, undo = null, choices = []) {
+  undoAction = undo;
   byId("toast-text").textContent = text;
-  byId("reasons").replaceChildren(...(reasonsFor ? REASONS : []).map((reason) => {
-    const button = make("button", "button", reason);
-    button.addEventListener("click", () => giveReason(reasonsFor, reason));
+  byId("reasons").replaceChildren(...choices.map(([label, action]) => {
+    const button = make("button", "button", label);
+    button.addEventListener("click", action);
     return button;
   }));
-  byId("undo").hidden = !canUndo;
+  byId("undo").hidden = !undo;
   byId("toast").hidden = false;
 }
 
@@ -168,52 +237,110 @@ function hideToast() {
   byId("toast").hidden = true;
 }
 
-async function save(job, mark, reason = "", markedAt = "") {
-  if (saving) return false;
+async function send(address, change) {
+  if (saving) return null;
   saving = true;
   try {
-    const response = await fetch("mark", {
+    const response = await fetch(address, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ keys: job.keys, mark, reason, marked_at: markedAt }),
+      body: JSON.stringify(change),
     });
     if (!response.ok) throw new Error(response.status);
-    const saved = await response.json();
-    Object.assign(job, { mark, reason, marked_at: saved.marked_at });
-    return true;
+    return await response.json();
   } catch {
-    showToast("That didn't save. Check that the terminal is still running, then try again.", null, false);
-    return false;
+    showToast("That didn't save. Check that the terminal is still running, then try again.");
+    return null;
   } finally {
     saving = false;
   }
 }
 
-async function markPicked(mark, words) {
-  const job = picked;
-  const before = { job, tab, mark: job.mark, reason: job.reason, markedAt: job.marked_at };
-  const list = visibleJobs();
+async function save(job, mark, reason = "", markedAt = "") {
+  const saved = await send("mark", { keys: job.keys, mark, reason, marked_at: markedAt });
+  if (saved) Object.assign(job, { mark, reason, marked_at: saved.marked_at });
+  return Boolean(saved);
+}
+
+function showNext(job, list) {
   const at = list.indexOf(job);
-  if (!(await save(job, mark))) return;
-  lastChange = before;
   if (picked === job && !inTab(job, tab)) showJob(list[at + 1] || list[at - 1] || null);
   show(true);
-  showToast(mark === "no" ? `${job.company} ${words}. Why?` : `${job.company} ${words}`, mark === "no" ? job : null);
 }
 
-async function giveReason(job, reason) {
+async function markPicked(mark, words) {
+  const job = picked;
+  const { mark: oldMark, reason, marked_at: markedAt } = job;
+  const oldTab = tab;
+  const list = visibleJobs();
+  if (!(await save(job, mark))) return;
+  const undo = async () => {
+    if (!(await save(job, oldMark, reason, markedAt))) return;
+    hideToast();
+    tab = oldTab;
+    showJob(job);
+    show(true);
+  };
+  showNext(job, list);
+  if (mark === "no") {
+    const choices = REASONS.map((name) => [name, () => giveReason(job, name, undo)]);
+    showToast(`${job.company} ${words}. Why?`, undo, choices);
+  } else {
+    showToast(`${job.company} ${words}`, undo);
+  }
+}
+
+async function giveReason(job, reason, undo) {
   if (!(await save(job, "no", reason, job.marked_at))) return;
   show(true);
-  showToast(`Got it: ${reason.toLowerCase()}`);
+  showToast(`Got it: ${reason.toLowerCase()}`, undo);
 }
 
-async function undo() {
-  const { job, mark, reason, markedAt } = lastChange;
-  if (!(await save(job, mark, reason, markedAt))) return;
-  hideToast();
-  tab = lastChange.tab;
-  showJob(job);
-  show(true);
+async function changeMine(add, remove, words) {
+  const job = picked;
+  const list = visibleJobs();
+  if (!(await send("companies", { add, remove }))) return;
+  mine = [...mine.filter((name) => !remove.includes(name)), ...add];
+  showNext(job, list);
+  showToast(words, async () => {
+    if (!(await send("companies", { add: remove, remove: add }))) return;
+    mine = [...mine.filter((name) => !add.includes(name)), ...remove];
+    hideToast();
+    if (job) showJob(job);
+    show(true);
+  });
+}
+
+function togglePicked() {
+  const keys = picked.names.map(nameKey);
+  const added = mine.filter((name) => keys.includes(nameKey(name)));
+  if (added.length) changeMine([], added, `${picked.company} removed from My companies`);
+  else changeMine([picked.company], [], `${picked.company} added to My companies`);
+}
+
+function addTyped(typed) {
+  if (!typed) return;
+  const key = nameKey(typed);
+  if (mine.some((name) => nameKey(name) === key)) {
+    showToast(`${typed} is already in My companies`);
+    return;
+  }
+  const match = known.find((name) => name.toLowerCase() === typed.toLowerCase()) || known.find((name) => nameKey(name) === key);
+  if (match) {
+    changeMine([match], [], `${match} added to My companies`);
+    return;
+  }
+  const addAnyway = () => changeMine([typed], [], `${typed} added. Its jobs will show up if its board gets added to your sync`);
+  const similar = known.filter((name) => ` ${nameKey(name)} `.includes(` ${key} `)).slice(0, 3);
+  if (!similar.length) {
+    addAnyway();
+    return;
+  }
+  const choices = similar.map((name) => [name, () => {
+    if (mine.includes(name)) showToast(`${name} is already in My companies`);
+    else changeMine([name], [], `${name} added to My companies`);
+  }]);
+  showToast(`Which ${typed}?`, null, [...choices, [`Just "${typed}"`, addAnyway]]);
 }
 
 function onSingleClick(id, action) {
@@ -227,9 +354,10 @@ async function start() {
     byId("days").append(new Option(days === 1 ? "1 day" : `${days} days`, days, days === 7, days === 7));
   }
   try {
-    const response = await fetch("jobs");
-    if (!response.ok) throw new Error(response.status);
-    jobs = await response.json();
+    const responses = await Promise.all([fetch("jobs"), fetch("companies")]);
+    if (!responses.every((response) => response.ok)) throw new Error("Not loaded");
+    jobs = await responses[0].json();
+    ({ mine, known } = await responses[1].json());
   } catch {
     byId("list").replaceChildren(make("p", "message", "Your jobs didn't load. Look at the terminal for the error, then refresh this page."));
     return;
@@ -252,7 +380,8 @@ async function start() {
   onSingleClick("save", () => markPicked("saved", "saved"));
   onSingleClick("skip", () => markPicked("no", "moved to Not interested"));
   onSingleClick("clear", () => markPicked("", picked.mark === "saved" ? "removed from Saved" : "moved back to New"));
-  onSingleClick("undo", undo);
+  onSingleClick("connect", togglePicked);
+  onSingleClick("undo", () => undoAction());
   byId("close").addEventListener("click", hideToast);
   show();
 }

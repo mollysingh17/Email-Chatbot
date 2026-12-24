@@ -529,6 +529,60 @@ a.button:active {
   color: #A80F62;
 }
 
+.star {
+  width: 19px;
+  height: 19px;
+  margin-left: 6px;
+  vertical-align: -4px;
+}
+
+.my-companies {
+  padding: 16px 20px;
+  border-bottom: 1px solid #F3BEDB;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.my-companies form {
+  display: flex;
+  gap: 8px;
+}
+
+.my-companies input {
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 16px;
+  color: #3D0A28;
+  background: #FFFFFF;
+  border: 1px solid #C76A9E;
+  border-radius: 14px;
+}
+
+.names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.names .button {
+  padding: 0 14px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.names .button span {
+  font-weight: 500;
+}
+
+.names .button svg {
+  flex: none;
+}
+
 .tally {
   margin: 0;
   padding: 16px 20px;

@@ -30,7 +30,7 @@ def open_db(mode="ro"):
     return db
 
 
-def make_marks_table():
+def make_tables():
     db = open_db("rw")
     db.execute("""
         CREATE TABLE IF NOT EXISTS marks (
@@ -42,6 +42,7 @@ def make_marks_table():
             PRIMARY KEY (ats, job_id)
         )
     """)
+    db.execute("CREATE TABLE IF NOT EXISTS connections (company TEXT PRIMARY KEY, added_at TEXT)")
     db.commit()
     db.close()
 
@@ -83,6 +84,7 @@ def load_jobs(db):
 
 
 def merge_with_marks(jobs, marks):
+    names = {(job["ats"], job["job_id"]): job["company"] for job in jobs}
     copies, postings = {}, {}
     for job in jobs:
         copies.setdefault((job["company"], job["title"], trim(job["description"])), []).append((job["ats"], job["job_id"]))
@@ -93,6 +95,7 @@ def merge_with_marks(jobs, marks):
     merged = merge_requisitions(merged)
     for job in merged:
         job["keys"] = postings[job_key(job["url"]) or job["url"]]
+        job["names"] = sorted({names[key] for key in job["keys"]})
         found = [marks[key] for key in job["keys"] if key in marks]
         job["marked"] = max(found, key=lambda mark: mark["marked_at"], default=None)
     return merged
@@ -108,6 +111,7 @@ def for_page(job):
         "reason": marked["reason"],
         "marked_at": marked["marked_at"],
         "company": job["company"],
+        "names": job["names"],
         "title": job["title"],
         "place": where(job),
         "area": job["check"]["area"].replace(" (check)", ""),
@@ -155,11 +159,37 @@ def mark():
     return jsonify(marked_at=marked_at if change["mark"] else "")
 
 
+@app.get("/companies")
+def companies():
+    db = open_db()
+    try:
+        mine = [row["company"] for row in db.execute("SELECT company FROM connections")]
+    finally:
+        db.close()
+    return jsonify(mine=mine, known=sorted({row["company"] for row in load_watchlist()}, key=str.lower))
+
+
+@app.post("/companies")
+def change_companies():
+    change = request.get_json()
+    db = open_db("rw")
+    try:
+        with db:
+            db.executemany("DELETE FROM connections WHERE company = ?", [(name,) for name in change["remove"]])
+            db.executemany(
+                "INSERT OR IGNORE INTO connections (company, added_at) VALUES (?, ?)",
+                [(name, now()) for name in change["add"]],
+            )
+    finally:
+        db.close()
+    return jsonify(saved=True)
+
+
 if __name__ == "__main__":
     if not Path(DB_PATH).exists():
         print("jobs.db isn't in this folder. Run this from C:\\malv\\Email-Chatbot")
         sys.exit(1)
-    make_marks_table()
+    make_tables()
     history = load_history()
     print(f"Your jobs are at http://localhost:{PORT}  (press Ctrl+C here to stop)")
     Timer(1, webbrowser.open, [f"http://localhost:{PORT}"]).start()
