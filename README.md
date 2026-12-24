@@ -60,22 +60,8 @@ python -m fresh_jobs judge
 python -m fresh_jobs web
 ```
 
-1. `discover`: finds new job boards and rechecks old ones (`discover check` only rechecks)
-2. `sync`: reads every board and saves the jobs
-3. `sort`: Haiku sorts the titles the rules weren't sure about
-4. `describe`: gets the full descriptions
-5. `judge`: Haiku reads them and code picks the keepers (`--batch` is half price but slower)
-6. `web`: opens the job page. `new --since 7d` prints the same list in the terminal
-
 `sort`, `describe`, `judge` and `new` look at the last 7 days unless I add `--since`, like `--since 2w`.
 
-**Folders**
-
-* `find/`: finds companies and reads their job boards
-* `choose/`: the rules, the AI steps and the final picks
-* `show/`: the terminal list and the web page
-* `settings/`: my filter rules (`filters.toml`) and the companies I always check (`watchlist.csv`)
-* `data/`: the SQLite database, created on the first sync and never pushed
 
 ---
 
