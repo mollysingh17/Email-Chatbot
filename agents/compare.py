@@ -9,7 +9,7 @@ from agents.loop import MODELS
 from fresh_jobs.store import DB_PATH, connect
 from shared import runs
 
-TABLES = ["companies", "vc_companies", "agent_searches", "agent_finds"]
+TABLES = ["companies", "vc_companies", "agent_searches", "agent_finds", "agent_boards"]
 
 
 def copy_tables(real):
@@ -24,14 +24,13 @@ def copy_tables(real):
     return copy
 
 
-def save_finds(real, copy, old_searches):
+def save_finds(real, copy, old):
     known = {(row["ats"], row["token"].lower()) for row in real.execute("SELECT ats, token FROM companies")}
     for table in TABLES:
         rows = [dict(row) for row in copy.execute(f"SELECT * FROM {table}")]
         if table == "companies":
             rows = [row for row in rows if (row["ats"], row["token"].lower()) not in known]
-        if table == "agent_searches":
-            rows = rows[old_searches:]
+        rows = rows[old.get(table, 0):]
         for row in rows:
             real.execute(f"INSERT OR IGNORE INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
     real.commit()
@@ -47,17 +46,19 @@ def show(results):
         print(f"{model:8}{len(mine):>12}{len(mine - others):>15}{sum(board['jobs'] for board in found.saved):>21}{found.used:>10}"
               f"{f'${cost:.2f}':>8}{per_board:>11}{minutes:>9.1f}")
         runs.note(**{f"{model}_boards": len(mine), f"{model}_only": len(mine - others), f"{model}_cost": round(cost, 4)})
+    print(f"Total cost: ${sum(found.agent.cost for found, _ in results.values()):.2f}")
 
 
 def main():
     options = argparse.ArgumentParser(prog="python -m agents.compare")
     options.add_argument("goal", nargs="?", default=GOAL)
     options.add_argument("--searches", type=int, default=5)
+    options.add_argument("--models", nargs="+", choices=list(MODELS), default=["haiku", "sonnet"])
     options = options.parse_args()
     real = connect()
     make_tables(real)
-    old_searches = real.execute("SELECT COUNT(*) FROM agent_searches").fetchone()[0]
-    copies = {model: copy_tables(real) for model in MODELS}
+    old = {table: real.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("agent_searches", "agent_boards")}
+    copies = {model: copy_tables(real) for model in options.models}
     results = {}
     with runs.run("agents", "compare models", [options.goal, f"--searches {options.searches}"]):
         try:
@@ -69,7 +70,7 @@ def main():
                 except anthropic.APIError as error:
                     print(f"{model} failed: {error}")
                 finally:
-                    save_finds(real, copy, old_searches)
+                    save_finds(real, copy, old)
         finally:
             show(results)
 

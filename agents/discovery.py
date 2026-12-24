@@ -21,7 +21,9 @@ SOURCE = "discovery agent"
 GOAL = "Find companies hiring new grad and junior software, AI, data or forward deployed engineers in New York that we don't have yet."
 JOB_BOARDS = ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co", "myworkdayjobs.com"]
 OFF_LIMITS = ["linkedin.com", "indeed.com", "glassdoor.com", "ziprecruiter.com", "getro.com", "consider.com", "workatastartup.com",
-              "ycombinator.com"]
+              "ycombinator.com", "builtin.com", "builtinnyc.com", "builtinsf.com", "builtinla.com", "builtinboston.com", "builtinaustin.com",
+              "builtinchicago.org", "builtinseattle.com", "builtincolorado.com", "substack.com", "beehiiv.com", "gmnyc.com"]
+NEWSLETTER_HOSTS = ("substackcdn.com", "media.beehiiv.com")
 PAGE_CHARS = 10000
 MAX_BOARDS = 25
 MAX_COMPANIES = 10
@@ -57,6 +59,7 @@ def make_tables(db):
     discover.make_tables(db)
     db.execute("CREATE TABLE IF NOT EXISTS agent_searches (query TEXT, sites TEXT, boards INTEGER, new INTEGER, fit INTEGER, searched_at TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS agent_finds (url TEXT PRIMARY KEY, kind TEXT, name TEXT, proof TEXT, found_at TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS agent_boards (ats TEXT, token TEXT, model TEXT, run_id INTEGER, found_at TEXT)")
     db.commit()
 
 
@@ -81,6 +84,8 @@ def read_page(url):
     page = vc.fetch_site(url)
     if page is None:
         raise ValueError("the page didn't open")
+    if off_limits(page.url) or "x-sub" in page.headers or any(host in page.text[:20000] for host in NEWSLETTER_HOSTS):
+        raise ValueError("this site doesn't allow automated reading, try another source")
     return page
 
 
@@ -115,8 +120,9 @@ class Discovery:
                             (status, total, fit, now(), error, board["ats"], board["token"]))
             note = {"watch": f"SAVED, {fit} of {total} jobs could fit", "no fit": f"{total} jobs, none fit", "empty": "no open jobs"}.get(status, error)
             lines.append(f"{board['company']} ({board['ats']}: {board['token']}): {note}")
-            if status == "watch":
-                self.saved.append({"board": (board["ats"], board["token"].lower()), "jobs": fit, "line": lines[-1]})
+            key = (board["ats"], board["token"].lower())
+            if status == "watch" and key not in {each["board"] for each in self.saved}:
+                self.saved.append({"board": key, "jobs": fit, "line": lines[-1]})
         self.db.commit()
         runs.count(new_boards=len(results), boards_saved=sum(1 for result in results if result[1] == "ok"))
         return lines
@@ -242,6 +248,9 @@ def explore(db, goal, searches, model):
         finally:
             discovery.used = searches - discovery.searches_left
             run.note(searches=discovery.used, boards_saved=len(discovery.saved), finds_saved=len(discovery.finds))
+            db.executemany("INSERT INTO agent_boards VALUES (?, ?, ?, ?, ?)",
+                           [(*board["board"], MODELS[model], run.id, now()) for board in discovery.saved])
+            db.commit()
             print(f"\n{len(discovery.saved)} new boards added to your sync, {len(discovery.finds)} places saved, {discovery.used} searches, "
                   f"about ${discovery.agent.cost:.2f}")
             print("\n".join(f"  {line}" for line in [board["line"] for board in discovery.saved] + discovery.finds))
