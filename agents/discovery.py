@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 from anthropic import beta_tool
 from pydantic import BaseModel
 
-from agents.loop import Agent
+from agents.loop import MODELS, Agent
 from fresh_jobs.choose.filters import load_rules
 from fresh_jobs.choose.sorter import PROFILE
 from fresh_jobs.find import discover, vc
@@ -20,7 +20,8 @@ from shared import runs
 SOURCE = "discovery agent"
 GOAL = "Find companies hiring new grad and junior software, AI, data or forward deployed engineers in New York that we don't have yet."
 JOB_BOARDS = ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co", "myworkdayjobs.com"]
-OFF_LIMITS = ["linkedin.com", "indeed.com", "glassdoor.com", "ziprecruiter.com", "getro.com", "consider.com", "workatastartup.com"]
+OFF_LIMITS = ["linkedin.com", "indeed.com", "glassdoor.com", "ziprecruiter.com", "getro.com", "consider.com", "workatastartup.com",
+              "ycombinator.com"]
 PAGE_CHARS = 10000
 MAX_BOARDS = 25
 MAX_COMPANIES = 10
@@ -39,6 +40,7 @@ How to work:
 - Start from what past searches found. Don't repeat them. Go toward what worked.
 - If two searches of one kind find nothing new, change the kind: another role, industry, city, investor, startup directory, funding news or niche job board.
 - Big well-known companies are almost all covered already. Small and new companies are where the gaps are.
+- Searches are limited, but opening pages and investigating companies are not. When a source has new boards, open its other pages too before you search again or stop.
 - Every new job board you come across is tested and saved by the tools. You never decide whether a board is good.
 - When a page names companies without job board links, pass them to investigate with their websites.
 - Use save_find for places worth coming back to: startup directories, niche job boards, job systems we can't read, and jobs posted only on a company's own site.
@@ -89,13 +91,13 @@ def page_text(page):
 
 
 class Discovery:
-    def __init__(self, db, max_searches):
+    def __init__(self, db, max_searches, model="haiku"):
         self.db = db
         self.rules = load_rules()
         self.searches_left = max_searches
         self.saved = []
         self.finds = []
-        self.agent = Agent("discovery", SYSTEM, [beta_tool(tool) for tool in (self.search_web, self.open_page, self.investigate, self.save_find)])
+        self.agent = Agent("discovery", SYSTEM, [beta_tool(tool) for tool in (self.search_web, self.open_page, self.investigate, self.save_find)], model)
 
     def known_boards(self):
         known = {board: "in the sync" for board in discover.pinned_boards()}
@@ -114,7 +116,7 @@ class Discovery:
             note = {"watch": f"SAVED, {fit} of {total} jobs could fit", "no fit": f"{total} jobs, none fit", "empty": "no open jobs"}.get(status, error)
             lines.append(f"{board['company']} ({board['ats']}: {board['token']}): {note}")
             if status == "watch":
-                self.saved.append(lines[-1])
+                self.saved.append({"board": (board["ats"], board["token"].lower()), "jobs": fit, "line": lines[-1]})
         self.db.commit()
         runs.count(new_boards=len(results), boards_saved=sum(1 for result in results if result[1] == "ok"))
         return lines
@@ -148,12 +150,11 @@ class Discovery:
         message = self.agent.ask("web search", query, max_tokens=2000, output_config={"effort": "low"},
                                  tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 1, **limits}],
                                  messages=[{"role": "user", "content": f"Search the web once for exactly this, then answer with only the word done: {query}"}])
-        results = []
-        for block in message.content:
-            if block.type == "web_search_tool_result":
-                if not isinstance(block.content, list):
-                    raise RuntimeError(f"search failed: {block.content.error_code}")
-                results += block.content
+        answers = [block.content for block in message.content if block.type == "web_search_tool_result"]
+        results = [result for answer in answers if isinstance(answer, list) for result in answer]
+        if not any(isinstance(answer, list) for answer in answers):
+            self.searches_left += 1
+            raise RuntimeError(f"search failed: {answers[0].error_code if answers else 'no search was made'}. It didn't use up a search.")
         links = [(result, vc.board_from_link(result.url)) for result in results]
         named = [(NAME_IN_TITLE.match(result.title or ""), board) for result, board in links if board]
         names = {(ats, token.lower()): match[1].strip() for match, (ats, token) in named if match}
@@ -231,26 +232,31 @@ class Discovery:
         return "Past searches, newest first:\n" + "\n".join(lines) if rows else "No searches have been done yet."
 
 
+def explore(db, goal, searches, model):
+    make_tables(db)
+    discovery = Discovery(db, searches, model)
+    print(f"\nGoal: {goal}\nLimit: {searches} searches, decisions by {MODELS[model]}")
+    with runs.run("agents", "discovery", [goal, f"--searches {searches}", f"--model {model}"]) as run:
+        try:
+            ended = discovery.agent.work(f"Goal: {goal}\nYou have {searches} searches.\n\n{discovery.past_searches()}", searches * 4 + 10)
+        finally:
+            discovery.used = searches - discovery.searches_left
+            run.note(searches=discovery.used, boards_saved=len(discovery.saved), finds_saved=len(discovery.finds))
+            print(f"\n{len(discovery.saved)} new boards added to your sync, {len(discovery.finds)} places saved, {discovery.used} searches, "
+                  f"about ${discovery.agent.cost:.2f}")
+            print("\n".join(f"  {line}" for line in [board["line"] for board in discovery.saved] + discovery.finds))
+        if ended != "end_turn":
+            print(f"It stopped early: {ended}")
+    return discovery
+
+
 def main():
     options = argparse.ArgumentParser(prog="python -m agents.discovery")
     options.add_argument("goal", nargs="?", default=GOAL)
     options.add_argument("--searches", type=int, default=10)
+    options.add_argument("--model", choices=list(MODELS), default="haiku")
     options = options.parse_args()
-    db = connect()
-    make_tables(db)
-    discovery = Discovery(db, options.searches)
-    print(f"Goal: {options.goal}\nLimit: {options.searches} searches")
-    with runs.run("agents", "discovery", [options.goal, f"--searches {options.searches}"]):
-        try:
-            ended = discovery.agent.work(f"Goal: {options.goal}\nYou have {options.searches} searches.\n\n{discovery.past_searches()}", options.searches * 3 + 5)
-        finally:
-            used = options.searches - discovery.searches_left
-            runs.note(searches=used, boards_saved=len(discovery.saved), finds_saved=len(discovery.finds))
-            print(f"\n{len(discovery.saved)} new boards added to your sync, {len(discovery.finds)} places saved, {used} searches, "
-                  f"about ${discovery.agent.cost:.2f}")
-            print("\n".join(f"  {line}" for line in discovery.saved + discovery.finds))
-        if ended != "end_turn":
-            print(f"It stopped early: {ended}")
+    explore(connect(), options.goal, options.searches, options.model)
 
 
 if __name__ == "__main__":

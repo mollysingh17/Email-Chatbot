@@ -1,5 +1,3 @@
-import os
-
 import anthropic
 from dotenv import load_dotenv
 
@@ -7,26 +5,38 @@ from shared import runs
 
 load_dotenv()
 
-MODEL = os.getenv("AGENT_MODEL", "claude-haiku-5-5")
+MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
+PRICES = {"claude-sonnet-5-6": {"input": 2, "cache_write": 2.50, "cache_read": 0.10, "output": 10},
+          "claude-opus-5-6": {"input": 4, "cache_write": 5, "cache_read": 0.20, "output": 20}}
 SEARCH_PRICE = 0.01
+SHOW_NOTES = {"thinking": {"type": "adaptive", "display": "updates"}, "extra_headers": {"anthropic-beta": "thinking-display-updates-2026-08-18"}}
+
+
+def token_cost(model, usage):
+    price = PRICES[model]
+    return (usage.input_tokens * price["input"] + (usage.cache_creation_input_tokens or 0) * price["cache_write"]
+            + (usage.cache_read_input_tokens or 0) * price["cache_read"] + usage.output_tokens * price["output"]) / 1_000_000
 
 
 class Agent:
-    def __init__(self, name, system, tools):
+    def __init__(self, name, system, tools, model="haiku"):
         self.name = name
+        self.model = MODELS[model]
         self.system = system
         self.tools = {tool.name: tool for tool in tools}
         self.client = anthropic.Anthropic()
         self.cost = 0
 
-    def ask(self, step, item, **params):
-        message, _ = runs.ask(self.client, step, item, self.add_cost, model=MODEL, **params)
+    def ask(self, step, item, model=MODELS["haiku"], **params):
+        message, _ = runs.ask(self.client, step, item, self.add_cost, model=model, **params)
         return message
 
     def add_cost(self, message):
         searches = message.usage.server_tool_use.web_search_requests if message.usage.server_tool_use else 0
         saved = runs.here().extra
-        saved["cost"] = (saved["cost"] or 0) + searches * SEARCH_PRICE
+        if saved["model"] in PRICES:
+            saved["cost"] = token_cost(saved["model"], message.usage)
+        saved["cost"] += searches * SEARCH_PRICE
         self.cost += saved["cost"]
         return message
 
@@ -45,11 +55,13 @@ class Agent:
 
     def work(self, goal, max_rounds):
         messages = [{"role": "user", "content": goal}]
+        extra = {} if self.model == MODELS["haiku"] else SHOW_NOTES
         for number in range(1, max_rounds + 1):
-            message = self.ask(f"{self.name} decides", f"round {number}", max_tokens=8000, system=self.system, messages=messages,
+            message = self.ask(f"{self.name} decides", f"round {number}", self.model, max_tokens=8000, system=self.system, messages=messages,
                                tools=[tool.to_dict() for tool in self.tools.values()], output_config={"effort": "medium"},
-                               cache_control={"type": "ephemeral"})
-            said = " ".join(block.text.strip() for block in message.content if block.type == "text")
+                               cache_control={"type": "ephemeral"}, **extra)
+            notes = [block.text if block.type == "text" else block.thinking for block in message.content if block.type in ("text", "thinking")]
+            said = " ".join(note.strip() for note in notes if note.strip())
             if said:
                 print(f"\n[{number}] {said}", flush=True)
             if message.stop_reason != "tool_use":

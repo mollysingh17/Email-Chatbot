@@ -1,0 +1,81 @@
+import argparse
+import sqlite3
+import time
+
+import anthropic
+
+from agents.discovery import GOAL, explore, make_tables
+from agents.loop import MODELS
+from fresh_jobs.store import DB_PATH, connect
+from shared import runs
+
+TABLES = ["companies", "vc_companies", "agent_searches", "agent_finds"]
+
+
+def copy_tables(real):
+    copy = sqlite3.connect(":memory:")
+    copy.row_factory = sqlite3.Row
+    copy.execute("ATTACH DATABASE ? AS real", (str(DB_PATH),))
+    for table in TABLES:
+        copy.execute(real.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0])
+        copy.execute(f"INSERT INTO main.{table} SELECT * FROM real.{table}")
+    copy.commit()
+    copy.execute("DETACH DATABASE real")
+    return copy
+
+
+def save_finds(real, copy, old_searches):
+    known = {(row["ats"], row["token"].lower()) for row in real.execute("SELECT ats, token FROM companies")}
+    for table in TABLES:
+        rows = [dict(row) for row in copy.execute(f"SELECT * FROM {table}")]
+        if table == "companies":
+            rows = [row for row in rows if (row["ats"], row["token"].lower()) not in known]
+        if table == "agent_searches":
+            rows = rows[old_searches:]
+        for row in rows:
+            real.execute(f"INSERT OR IGNORE INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+    real.commit()
+
+
+def show(results):
+    print(f"\n{'model':8}{'new boards':>12}{'only it found':>15}{'jobs that could fit':>21}{'searches':>10}{'cost':>8}{'per board':>11}{'minutes':>9}")
+    for model, (found, minutes) in results.items():
+        mine = {board["board"] for board in found.saved}
+        others = {board["board"] for other, (each, _) in results.items() if other != model for board in each.saved}
+        cost = found.agent.cost
+        per_board = f"${cost / len(mine):.3f}" if mine else "-"
+        print(f"{model:8}{len(mine):>12}{len(mine - others):>15}{sum(board['jobs'] for board in found.saved):>21}{found.used:>10}"
+              f"{f'${cost:.2f}':>8}{per_board:>11}{minutes:>9.1f}")
+        runs.note(**{f"{model}_boards": len(mine), f"{model}_only": len(mine - others), f"{model}_cost": round(cost, 4)})
+
+
+def main():
+    options = argparse.ArgumentParser(prog="python -m agents.compare")
+    options.add_argument("goal", nargs="?", default=GOAL)
+    options.add_argument("--searches", type=int, default=5)
+    options = options.parse_args()
+    real = connect()
+    make_tables(real)
+    old_searches = real.execute("SELECT COUNT(*) FROM agent_searches").fetchone()[0]
+    copies = {model: copy_tables(real) for model in MODELS}
+    results = {}
+    with runs.run("agents", "compare models", [options.goal, f"--searches {options.searches}"]):
+        try:
+            for model, copy in copies.items():
+                started = time.time()
+                try:
+                    found = explore(copy, options.goal, options.searches, model)
+                    results[model] = found, (time.time() - started) / 60
+                except anthropic.APIError as error:
+                    print(f"{model} failed: {error}")
+                finally:
+                    save_finds(real, copy, old_searches)
+        finally:
+            show(results)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("Stopped. Everything found so far is saved.")
