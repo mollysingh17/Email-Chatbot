@@ -14,6 +14,7 @@ load_dotenv()
 MODEL = os.getenv("FRESH_JOBS_MODEL", "claude-haiku-5-5")
 BATCH_SIZE = 100
 SORT_WORKERS = 8
+DEV = "--dev" in sys.argv
 
 PROFILE = """You are sorting job postings for one person. Here is who she is and what she wants.
 
@@ -51,8 +52,7 @@ Words like Fellow, Associate, Junior, I or 1 in a title usually mark an early-ca
 
 Similar titles get the same answer. Decide the role type once and apply it to every title of that type in the list.
 
-reason: one short sentence on why.
-Return one result for every number in the list."""
+Return one result for every number in the list.""" + ("\n\nreason: one short sentence on why." if DEV else "")
 
 SCHEMA = {
     "type": "object",
@@ -64,9 +64,9 @@ SCHEMA = {
                 "properties": {
                     "number": {"type": "integer"},
                     "verdict": {"type": "string", "enum": ["keep", "drop"]},
-                    "reason": {"type": "string"},
+                    **({"reason": {"type": "string"}} if DEV else {}),
                 },
-                "required": ["number", "verdict", "reason"],
+                "required": ["number", "verdict"] + (["reason"] if DEV else []),
                 "additionalProperties": False,
             },
         }
@@ -129,7 +129,7 @@ def sort_flags():
         print(f"Cleared old AI verdicts for {cleared} jobs with '{word}' in the title")
     jobs = flagged_jobs(db)
     titles = group_by_title(jobs)
-    print(f"{len(jobs)} flagged jobs not judged yet ({len(titles)} different titles), using {MODEL}")
+    print(f"{len(jobs)} flagged jobs not judged yet ({len(titles)} different titles), using {MODEL}" + (" (dev mode: reasons)" if DEV else ""))
     kept = dropped = missing = tokens_in = tokens_out = 0
     batches = [titles[start:start + BATCH_SIZE] for start in range(0, len(titles), BATCH_SIZE)]
     with ThreadPoolExecutor(SORT_WORKERS) as pool:
@@ -151,7 +151,7 @@ def sort_flags():
                     missing += len(group["jobs"])
                     continue
                 for job in group["jobs"]:
-                    save_verdict(db, job, answer["verdict"], answer["reason"], MODEL)
+                    save_verdict(db, job, answer["verdict"], answer.get("reason"), MODEL)
                 if answer["verdict"] == "keep":
                     kept += len(group["jobs"])
                 else:
