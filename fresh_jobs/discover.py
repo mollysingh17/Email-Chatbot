@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+from curl_cffi import requests as browser_requests
 
 from fresh_jobs import vc
 from fresh_jobs.boards import BOARDS, WORKDAY_PAGE, load_watchlist, workday_request, workday_session
@@ -243,6 +244,24 @@ def fits(rules, job):
     return rank is not None
 
 
+def why_broken(row, error):
+    code = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+    if code == 404 and row["ats"] == "ashby":
+        try:
+            page = requests.get(f"https://jobs.ashbyhq.com/{row['token']}", timeout=20).text
+        except requests.RequestException:
+            page = ""
+        if '"jobPostings":[{' in page:
+            return "feed turned off, but its web page still lists jobs"
+    if code in (404, 410, 422) or (code == 500 and row["ats"] == "workday"):
+        return "nothing at this address anymore"
+    if code == 403:
+        return "closed or made private by the company"
+    if code == 429:
+        return "asked us to slow down"
+    return f"site error {code}" if code else f"no answer ({type(error).__name__})"
+
+
 def check_board(rules, row):
     try:
         if row["ats"] == "workday":
@@ -251,32 +270,53 @@ def check_board(rules, row):
             jobs = list(BOARDS[row["ats"]](row["token"]))
             total = len(jobs)
     except Exception as error:
-        return row, "broken", None, None, str(error)[:200]
+        return row, "broken", None, None, why_broken(row, error)
     fit = sum(1 for job in jobs if fits(rules, job))
     return row, "ok" if fit else "no fit" if total else "empty", total, fit, None
 
 
+def other_server(row, servers):
+    tenant, server, site = [part.strip() for part in row["token"].split("|")]
+    for other in servers:
+        if other == server:
+            continue
+        url = f"https://{tenant}.{other}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
+        payload = {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": 0, "searchText": ""}
+        response = browser_requests.post(url, json=payload, impersonate="chrome", timeout=20)
+        if response.status_code == 200:
+            return [("workday", f"{tenant}|{other}|{site}", {"listings": response.json().get("total") or 0, "last_posted": ""})]
+    return []
+
+
+def moved_to(row, servers):
+    found = other_server(row, servers) if row["ats"] == "workday" else []
+    return found or vc.guess_board(row["company"])
+
+
 def find_moved(db):
-    names = [row["company"] for row in db.execute(
-        "SELECT DISTINCT company FROM companies WHERE status = 'broken' OR (status = 'watch' AND company IN "
-        "(SELECT company FROM runs WHERE error LIKE 'HTTP 404%' AND ran_at = (SELECT MAX(ran_at) FROM runs)))")]
-    known = {(row["ats"], row["token"].lower()) for row in db.execute("SELECT ats, token FROM companies")}
+    rows = [dict(row) for row in db.execute(
+        "SELECT ats, token, company FROM companies WHERE status = 'broken' OR (status = 'watch' AND company IN "
+        "(SELECT company FROM runs WHERE (error LIKE 'HTTP 404%' OR error LIKE 'HTTP 422%' OR error LIKE 'HTTP 500%') "
+        "AND ran_at = (SELECT MAX(ran_at) FROM runs)))")]
+    saved = [(row["ats"], row["token"]) for row in db.execute("SELECT ats, token FROM companies")]
+    known = {(ats, token.lower()) for ats, token in saved}
+    servers = [server for server, _ in Counter(token.split("|")[1] for ats, token in saved if ats == "workday").most_common()]
     boards = {}
     failed = 0
     with ThreadPoolExecutor(CHECK_WORKERS) as pool:
-        futures = {pool.submit(vc.guess_board, name): name for name in names}
+        futures = {pool.submit(moved_to, row, servers): row["company"] for row in rows}
         for future in as_completed(futures):
-            name = futures[future]
             try:
                 found = future.result()
-            except (requests.RequestException, ValueError):
+            except (requests.RequestException, browser_requests.RequestsError, ValueError):
                 failed += 1
                 continue
             for ats, token, board in found:
                 if (ats, token.lower()) not in known:
-                    add_board(boards, ats, token, name, "moved", listings=board["listings"], last_posted=board["last_posted"])
-                    print(f"  {name}: now on {ats} {token}")
-    print(f"  {len(names)} companies with a broken board, {save_boards(db, boards)} new boards found"
+                    add_board(boards, ats, token, futures[future], "moved", listings=board["listings"], last_posted=board["last_posted"])
+    for board in boards.values():
+        print(f"  {board['company']}: now on {board['ats']} {board['token']}")
+    print(f"  {len(rows)} broken boards, {save_boards(db, boards)} new boards found"
           + (f", {failed} failed and will be tried next time" if failed else ""), flush=True)
 
 
@@ -289,17 +329,27 @@ def check_boards(db):
     print(f"  {fresh} new boards, {len(rows) - fresh} that had nothing for you last time", flush=True)
     rules = load_rules()
     counts = Counter()
+    reasons = Counter()
+    newly_broken = []
     with ThreadPoolExecutor(CHECK_WORKERS) as pool:
         futures = [pool.submit(check_board, rules, row) for row in rows]
         for done, future in enumerate(as_completed(futures), 1):
             row, status, total, fit, error = future.result()
             counts[status] += 1
+            if status == "broken":
+                reasons[error] += 1
+                if row["status"] != "broken":
+                    newly_broken.append(f"    {row['company']} ({row['ats']}: {row['token']}): {error}")
             db.execute("UPDATE companies SET status = ?, open_jobs = ?, fit_jobs = ?, checked_at = ?, error = ? WHERE ats = ? AND token = ?",
                        (status, total, fit, now(), error, row["ats"], row["token"]))
             db.commit()
             if done % 200 == 0:
                 print(f"  {done}/{len(rows)} checked", flush=True)
     print("  " + ", ".join(f"{status} {count}" for status, count in counts.most_common()), flush=True)
+    if reasons:
+        print("  Why they are broken: " + ", ".join(f"{reason} {count}" for reason, count in reasons.most_common()))
+    if newly_broken:
+        print("  Broken since last time:\n" + "\n".join(newly_broken), flush=True)
 
 
 def read_jobs(board):

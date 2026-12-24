@@ -21,7 +21,8 @@ def sync():
     db = connect()
     seen_at = now()
     total_open = total_new = total_closed = 0
-    rows = load_watchlist()
+    sizes = dict(db.execute("SELECT company, MAX(found) FROM runs WHERE error IS NULL GROUP BY company").fetchall())
+    rows = sorted(load_watchlist(), key=lambda row: sizes.get(row["company"]) or 0, reverse=True)
     with ThreadPoolExecutor(SYNC_WORKERS) as pool:
         futures = {pool.submit(fetch_company, row): row for row in rows}
         results = ((futures[future], *future.result()) for future in as_completed(futures))
