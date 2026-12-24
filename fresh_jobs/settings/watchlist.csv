@@ -51,3 +51,13 @@ GDIT,workday,gdit|wd5|External_Career_Site,defense
 Booz Allen,workday,bah|wd1|BAH_Jobs,defense
 NVIDIA,workday,nvidia|wd5|NVIDIAExternalCareerSite,big
 Salesforce,workday,salesforce|wd12|External_Career_Site,big
+Point72,greenhouse,point72,quant
+Brex,greenhouse,brex,startup
+Asana,greenhouse,asana,mid
+Gusto,greenhouse,gusto,mid
+Chime,greenhouse,chime,mid
+Sierra,ashby,sierra,ai
+Cursor,ashby,anysphere,ai
+Mistral AI,ashby,mistral.ai,ai
+Mastercard,workday,mastercard|wd1|CorporateCareers,bank
+Intel,workday,intel|wd1|External,big

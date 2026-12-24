@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import anthropic
 from dotenv import load_dotenv
 
-from fresh_jobs.picks import checked_jobs
+from fresh_jobs.choose.picks import checked_jobs
 from fresh_jobs.store import connect, save_verdict
 
 load_dotenv()
@@ -161,7 +161,3 @@ def sort_flags():
     print(f"AI kept {kept} jobs, dropped {dropped}, skipped {missing} (will retry next run)")
     print(f"Tokens: {tokens_in} in, {tokens_out} out")
     print(f"Cost: about ${(tokens_in * 0.10 + tokens_out * 0.50) / 1_000_000:.2f}")
-
-
-if __name__ == "__main__":
-    sort_flags()

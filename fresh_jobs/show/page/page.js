@@ -113,6 +113,7 @@ function makeLine(line) {
 
 function showButtons(job) {
   byId("apply").hidden = job.mark === "applied";
+  byId("notion").hidden = job.mark !== "applied" || job.in_notion || job.adding;
   byId("save").hidden = job.mark === "saved";
   byId("skip").hidden = job.mark === "no";
   byId("clear").hidden = !job.mark;
@@ -280,14 +281,81 @@ async function markPicked(mark, words) {
     tab = oldTab;
     showJob(job);
     show(true);
+    if (mark === "applied") undoNotion(job);
   };
   showNext(job, list);
   if (mark === "no") {
     const choices = REASONS.map((name) => [name, () => giveReason(job, name, undo)]);
     showToast(`${job.company} ${words}. Why?`, undo, choices);
+  } else if (mark === "applied") {
+    addToNotion(job, undo);
+  } else if (oldMark === "applied" && job.in_notion) {
+    showToast(`${job.company} ${words}. Its row is still in Notion`, undo);
   } else {
     showToast(`${job.company} ${words}`, undo);
   }
+}
+
+async function askNotion(address, job, extra = {}) {
+  const { keys, names, company, title, marked_at } = job;
+  try {
+    const response = await fetch(address, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keys, names, company, title, marked_at, add_anyway: false, same_job: false, ...extra }),
+    });
+    if (!response.ok) throw new Error(response.status);
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function inTurn(job, work) {
+  job.notionTurn = (job.notionTurn || Promise.resolve()).then(work);
+}
+
+function addToNotion(job, undo, extra = {}) {
+  const waiting = `${job.company} is in Applied. Adding it to Notion...`;
+  showToast(waiting, undo);
+  job.adding = true;
+  if (picked === job) showButtons(job);
+  inTurn(job, async () => {
+    const answer = job.mark === "applied" ? await askNotion("notion", job, extra) : null;
+    job.adding = false;
+    if (answer) job.in_notion = ["added", "exists"].includes(answer.result);
+    if (picked === job) showButtons(job);
+    if (job.mark === "applied") showAnswer(job, undo, answer, waiting);
+  });
+}
+
+function showAnswer(job, undo, answer, waiting) {
+  if (!answer) {
+    showToast(`${job.company} is in Applied but didn't get added to Notion. To try again, open it in the Applied tab and click Add to Notion`, undo);
+    return;
+  }
+  if (answer.result === "added") {
+    if (byId("toast-text").textContent === waiting) showToast(`${job.company} is in Applied and added to Notion`, undo);
+    return;
+  }
+  const details = [answer.status, answer.date].filter(Boolean).join(", ");
+  const row = `${answer.role || "a row with no role"}${details ? ` (${details})` : ""}`;
+  const addAnyway = ["Add it anyway", () => addToNotion(job, undo, { add_anyway: true })];
+  if (answer.result === "exists") {
+    showToast(`${job.company} is already in Notion: ${row}`, undo, [addAnyway]);
+  } else {
+    const sameJob = ["Same job", () => addToNotion(job, undo, { same_job: true })];
+    showToast(`Notion already has ${job.company}: ${row}. Is it the same job?`, undo, [sameJob, addAnyway]);
+  }
+}
+
+function undoNotion(job) {
+  inTurn(job, async () => {
+    if (!job.in_notion) return;
+    if (await askNotion("notion/undo", job)) job.in_notion = false;
+    else showToast(`${job.company} is still in Notion because Notion didn't answer. Delete the row there`);
+    if (picked === job) showButtons(job);
+  });
 }
 
 async function giveReason(job, reason, undo) {
@@ -377,6 +445,13 @@ async function start() {
     });
   }
   onSingleClick("apply", () => markPicked("applied", "moved to Applied"));
+  onSingleClick("notion", () => {
+    const job = picked;
+    addToNotion(job, () => {
+      hideToast();
+      undoNotion(job);
+    });
+  });
   onSingleClick("save", () => markPicked("saved", "saved"));
   onSingleClick("skip", () => markPicked("no", "moved to Not interested"));
   onSingleClick("clear", () => markPicked("", picked.mark === "saved" ? "removed from Saved" : "moved back to New"));

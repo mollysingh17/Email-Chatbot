@@ -1,8 +1,11 @@
 import html
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
 
-DB_PATH = "jobs.db"
+SETTINGS = Path(__file__).parent / "settings"
+DATA = Path(__file__).parent / "data"
+DB_PATH = DATA / "jobs.db"
 EXTRA_COLUMNS = ["ai_verdict", "ai_reason", "ai_model", "ai_at", "posted_note", "description", "description_at",
                  "desc_verdict", "desc_reason", "desc_facts", "desc_model", "desc_at", "country",
                  "first_published"]
@@ -13,6 +16,7 @@ def now():
 
 
 def connect():
+    DATA.mkdir(exist_ok=True)
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
     db.executescript("""

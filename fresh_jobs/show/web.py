@@ -1,19 +1,19 @@
 import sqlite3
 import sys
 import webbrowser
-from datetime import date, timedelta
-from pathlib import Path
+from datetime import date, datetime, timedelta
 from threading import Timer
 
 from flask import Flask, jsonify, request
 
-from fresh_jobs.__main__ import AREA_ORDER, merge_copies, merge_requisitions, where
-from fresh_jobs.boards import load_watchlist
-from fresh_jobs.filters import classify, load_rules
-from fresh_jobs.judge import trim
-from fresh_jobs.picks import first_syncs, job_date
-from fresh_jobs.reposts import job_key, load_history, oldest_day, repost_label
+from fresh_jobs.choose.filters import classify, load_rules
+from fresh_jobs.choose.judge import trim
+from fresh_jobs.choose.picks import first_syncs, job_date
+from fresh_jobs.find.boards import load_watchlist
+from fresh_jobs.show.listing import AREA_ORDER, job_key, load_history, merge_copies, merge_requisitions, oldest_day, repost_label, where
 from fresh_jobs.store import DB_PATH, now
+from tracker.notion_store import create_application, list_applications, remove_application
+from tracker.rules import clean_name, company_score, role_score
 
 PORT = 5050
 MAX_DAYS = 30
@@ -25,7 +25,7 @@ history = {}
 
 
 def open_db(mode="ro"):
-    db = sqlite3.connect(f"file:{DB_PATH}?mode={mode}", uri=True, timeout=30)
+    db = sqlite3.connect(f"{DB_PATH.as_uri()}?mode={mode}", uri=True, timeout=30)
     db.row_factory = sqlite3.Row
     return db
 
@@ -43,6 +43,15 @@ def make_tables():
         )
     """)
     db.execute("CREATE TABLE IF NOT EXISTS connections (company TEXT PRIMARY KEY, added_at TEXT)")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS notion_rows (
+            ats TEXT,
+            job_id TEXT,
+            page_id TEXT,
+            added_by_page INTEGER,
+            PRIMARY KEY (ats, job_id)
+        )
+    """)
     db.commit()
     db.close()
 
@@ -110,6 +119,7 @@ def for_page(job):
         "mark": marked["mark"],
         "reason": marked["reason"],
         "marked_at": marked["marked_at"],
+        "in_notion": job["in_notion"],
         "company": job["company"],
         "names": job["names"],
         "title": job["title"],
@@ -132,8 +142,11 @@ def jobs():
     db = open_db()
     try:
         found = merge_with_marks(*load_jobs(db))
+        in_notion = {tuple(row) for row in db.execute("SELECT ats, job_id FROM notion_rows")}
     finally:
         db.close()
+    for job in found:
+        job["in_notion"] = any(key in in_notion for key in job["keys"])
     found.sort(key=lambda job: job["date_key"], reverse=True)
     return jsonify([for_page(job) for job in found])
 
@@ -157,6 +170,64 @@ def mark():
     finally:
         db.close()
     return jsonify(marked_at=marked_at if change["mark"] else "")
+
+
+def closest_application(names, title):
+    best, best_score = None, 0
+    for row in list_applications():
+        if max(company_score(name, "", row["company"]) for name in names) < 0.95:
+            continue
+        score = role_score(title, row["role"]) if row["role"] else 0.75
+        if score > best_score:
+            best, best_score = row, score
+    return best if best_score >= 0.75 else None
+
+
+def remember_row(keys, page_id, added_by_page):
+    db = open_db("rw")
+    try:
+        with db:
+            db.executemany(
+                "INSERT OR REPLACE INTO notion_rows (ats, job_id, page_id, added_by_page) VALUES (?, ?, ?, ?)",
+                [(ats, job_id, page_id, added_by_page) for ats, job_id in keys],
+            )
+    finally:
+        db.close()
+
+
+@app.post("/notion")
+def add_to_notion():
+    job = request.get_json()
+    if not job["add_anyway"]:
+        row = closest_application(job["names"], job["title"])
+        if row:
+            same = clean_name(row["role"]) == clean_name(job["title"])
+            if same or job["same_job"]:
+                remember_row(job["keys"], row["id"], 0)
+            return jsonify(result="exists" if same or job["same_job"] else "similar", role=row["role"],
+                           status=row["status"], date=row["date_applied"])
+    applied_on = datetime.fromisoformat(job["marked_at"]).astimezone().date().isoformat()
+    page_id = create_application(job["company"], job["title"], "Applied", applied_on)
+    remember_row(job["keys"], page_id, 1)
+    return jsonify(result="added")
+
+
+@app.post("/notion/undo")
+def undo_notion():
+    keys = request.get_json()["keys"]
+    db = open_db("rw")
+    try:
+        for ats, job_id in keys:
+            row = db.execute("SELECT * FROM notion_rows WHERE ats = ? AND job_id = ?", (ats, job_id)).fetchone()
+            if not row:
+                continue
+            if row["added_by_page"]:
+                remove_application(row["page_id"])
+            with db:
+                db.execute("DELETE FROM notion_rows WHERE page_id = ?", (row["page_id"],))
+    finally:
+        db.close()
+    return jsonify(saved=True)
 
 
 @app.get("/companies")
@@ -185,12 +256,12 @@ def change_companies():
     return jsonify(saved=True)
 
 
-if __name__ == "__main__":
-    if not Path(DB_PATH).exists():
-        print("jobs.db isn't in this folder. Run this from C:\\malv\\Email-Chatbot")
+def web():
+    if not DB_PATH.exists():
+        print("There are no jobs yet. Run this first: python -m fresh_jobs sync")
         sys.exit(1)
     make_tables()
-    history = load_history()
+    history.update(load_history())
     print(f"Your jobs are at http://localhost:{PORT}  (press Ctrl+C here to stop)")
     Timer(1, webbrowser.open, [f"http://localhost:{PORT}"]).start()
     app.run(host="127.0.0.1", port=PORT)

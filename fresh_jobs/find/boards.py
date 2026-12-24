@@ -1,16 +1,14 @@
 import csv
 import re
 import sqlite3
-import sys
 import time
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import requests
 from curl_cffi import requests as browser_requests
 
-from fresh_jobs.filters import check_title, load_rules
-from fresh_jobs.store import DB_PATH
+from fresh_jobs.choose.filters import check_title, load_rules
+from fresh_jobs.store import DB_PATH, SETTINGS
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; fresh-jobs/0.2)"}
 DELAY_SECONDS = 1.0
@@ -23,7 +21,7 @@ CLOSE_ENOUGH = 0.995
 US_NAME = re.compile(r"United States( of America)?|USA|US", re.I)
 POSTED_AGO = re.compile(r"posted (today|yesterday|(\d+) days? ago)", re.I)
 MANY_PLACES = re.compile(r"^\d+ locations?$", re.I)
-WATCHLIST = Path(__file__).resolve().parent.parent / "watchlist.csv"
+WATCHLIST = SETTINGS / "watchlist.csv"
 
 
 def get(url):
@@ -90,7 +88,7 @@ def listed_date(posted_on):
 
 
 def known_dates(ats, prefix):
-    if not Path(DB_PATH).exists():
+    if not DB_PATH.exists():
         return {}
     db = sqlite3.connect(DB_PATH)
     rows = db.execute(
@@ -287,7 +285,7 @@ BOARDS = {
 def load_watchlist(path=WATCHLIST, discovered=True):
     with open(path, newline="", encoding="utf-8-sig") as f:
         rows = [row for row in csv.DictReader(f) if row.get("company")]
-    if not discovered or not Path(DB_PATH).exists():
+    if not discovered or not DB_PATH.exists():
         return rows
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
@@ -321,29 +319,3 @@ def fetch_company(row):
         job["company"] = row["company"]
         job["ats"] = row["ats"]
     return jobs, None
-
-
-def try_board(ats, token):
-    started = time.time()
-    jobs, error = fetch_company({"company": token, "ats": ats, "token": token, "tags": "discovered"})
-    print(error or f"{len(jobs)} jobs in {time.time() - started:.0f} seconds")
-
-
-if __name__ == "__main__":
-    if len(sys.argv) == 3:
-        try_board(sys.argv[1], sys.argv[2])
-        sys.exit()
-    total = 0
-    for row in load_watchlist():
-        jobs, error = fetch_company(row)
-        if error:
-            print(f"{row['company']}: ERROR {error}\n")
-            continue
-        total += len(jobs)
-        dated = sum(1 for j in jobs if j["published"])
-        print(f"{row['company']} ({row['ats']}): {len(jobs)} open jobs, {dated} with a post date")
-        newest = sorted(jobs, key=lambda j: j["published"] or "", reverse=True)[:3]
-        for job in newest:
-            print(f"  {(job['published'] or '?')[:10]}  {job['title']}  [{job['location']}]")
-        print()
-    print(f"Total: {total} jobs")

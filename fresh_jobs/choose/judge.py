@@ -9,9 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 import anthropic
 from dotenv import load_dotenv
 
-from fresh_jobs.picks import final_picks
-from fresh_jobs.sorter import PROFILE
-from fresh_jobs.store import connect, save_judgment
+from fresh_jobs.choose.picks import final_picks
+from fresh_jobs.choose.sorter import PROFILE
+from fresh_jobs.store import DATA, SETTINGS, connect, save_judgment
 
 load_dotenv()
 
@@ -25,10 +25,10 @@ REDO_REASONS = sys.argv[sys.argv.index("--redo-reason") + 1].split(",") if "--re
 EFFORT = sys.argv[sys.argv.index("--effort") + 1] if "--effort" in sys.argv else "low"
 SAMPLE = int(sys.argv[sys.argv.index("--sample") + 1]) if "--sample" in sys.argv else 0
 BATCH = "--batch" in sys.argv
-BATCH_FILE = "batch.json"
-OUTPUT_FILE = "judged.txt"
-BACKGROUND_FILE = "background.txt"
-BACKGROUND = open(BACKGROUND_FILE, encoding="utf-8").read().strip() if os.path.exists(BACKGROUND_FILE) else ""
+BATCH_FILE = DATA / "batch.json"
+OUTPUT_FILE = DATA / "judged.txt"
+BACKGROUND_FILE = SETTINGS / "background.txt"
+BACKGROUND = BACKGROUND_FILE.read_text(encoding="utf-8").strip() if BACKGROUND_FILE.exists() else ""
 
 INSTRUCTIONS = PROFILE + (f"\n\nHer background:\n{BACKGROUND}" if BACKGROUND else "") + """
 
@@ -281,7 +281,7 @@ TYPE_ONLY = re.compile(r"^\W*(security )?clearance type\s*:", re.I)
 CLEARANCE_WORD = re.compile(r"clearance|secret|\bts\b|\bsci\b|polygraph|\bpoly\b|public trust|suitability|background investigation|sf-?85", re.I)
 LEVEL_WORD = re.compile(r"secret|\bts\b|\bsci\b|polygraph|\bpoly\b", re.I)
 CLAUSES = re.compile(r"(?-i:(?<=[a-z0-9)]))\.(?=\s)|[;,(:]|\bwith\b|\bas well as\b|\band\b(?!\s+(be\s+|is\s+)?(maintain|able|hold))", re.I)
-OPTIONAL = re.compile(r"preferred|desired|a plus|nice to have|bonus|considered active|\bmay (provide|be)\b", re.I)
+OPTIONAL = re.compile(r"preferred|desired|a plus|nice to have|bonus|considered active|\bmay (provide|be|have)\b", re.I)
 GET_LATER = re.compile(r"obtain|eligib(?!ility requirements)|interim|post[- ]?start|post[- ]?hire|after (day|hire|hiring)|clearable|acquire|achieve|sponsor", re.I)
 OR_LATER = re.compile(r"\bor\b.*(" + GET_LATER.pattern + ")", re.I)
 HOLD_NOW = re.compile(r"\bactive\b|existing|current|possess|transferable|\bhold|\bha(s|ve)\b(?!\s+(the\s+)?(ability|capability))"
@@ -401,7 +401,7 @@ def submit_batch(groups):
     batch = client().messages.batches.create(requests=requests)
     with open(BATCH_FILE, "w", encoding="utf-8") as f:
         json.dump({"id": batch.id, "groups": [[[job["ats"], job["job_id"]] for job in group] for group in groups]}, f)
-    print(f"Sent batch {batch.id} with {len(groups)} postings (saved in {BATCH_FILE})")
+    print(f"Sent batch {batch.id} with {len(groups)} postings (saved in {BATCH_FILE.name})")
 
 
 def collect_batch(db, picks):
@@ -439,7 +439,7 @@ def collect_batch(db, picks):
         kept += k
         dropped += d
     db.commit()
-    os.remove(BATCH_FILE)
+    BATCH_FILE.unlink()
     print(f"Kept {kept}, dropped {dropped}" + (f", {failed} failed (the next run tries them again)" if failed else ""))
     print(f"Tokens: {tokens_in} in, {cache_read} read from cache, {cache_write} written to cache, {tokens_out} out")
     cost = (tokens_in * 0.10 + cache_read * 0.01 + cache_write * 0.125 + tokens_out * 0.50) / 2 / 1_000_000
@@ -483,10 +483,10 @@ def judge():
         db.commit()
         print("Cleared all old description verdicts")
     picks, _ = final_picks(db)
-    if os.path.exists(BATCH_FILE):
-        print(f"Found an unfinished batch in {BATCH_FILE}, collecting it first")
+    if BATCH_FILE.exists():
+        print(f"Found an unfinished batch in {BATCH_FILE.name}, collecting it first")
         ids = collect_batch(db, picks)
-        print(f"Wrote {write_report(db, ids)} judged jobs to {OUTPUT_FILE}")
+        print(f"Wrote {write_report(db, ids)} judged jobs to {OUTPUT_FILE.name}")
         return
     if "--recheck" in sys.argv:
         judged = [j for j in picks if j["desc_facts"]]
@@ -495,7 +495,7 @@ def judge():
             save_judgment(db, job, verdict, reason, job["desc_facts"], job["desc_model"])
         db.commit()
         print(f"Rechecked {len(judged)} jobs with the current rules, no AI calls")
-        print(f"Wrote {write_report(db)} judged jobs to {OUTPUT_FILE}")
+        print(f"Wrote {write_report(db)} judged jobs to {OUTPUT_FILE.name}")
         return
     if REDO_REASONS:
         todo = [j for j in picks if j["description"] and j["desc_reason"] and any(r in j["desc_reason"] for r in REDO_REASONS)]
@@ -521,12 +521,12 @@ def judge():
     print(f"{len(todo)} jobs to judge ({len(groups)} unique postings, copies share one answer) with {MODEL}, effort {EFFORT}"
           + (" (dev mode: quotes and reasons)" if DEV else ""))
     if not todo:
-        print(f"Wrote {write_report(db, sample_ids)} judged jobs to {OUTPUT_FILE}")
+        print(f"Wrote {write_report(db, sample_ids)} judged jobs to {OUTPUT_FILE.name}")
         return
     if BATCH:
         submit_batch(groups)
         ids = collect_batch(db, picks)
-        print(f"Wrote {write_report(db, ids if sample_ids is not None else None)} judged jobs to {OUTPUT_FILE}")
+        print(f"Wrote {write_report(db, ids if sample_ids is not None else None)} judged jobs to {OUTPUT_FILE.name}")
         return
     kept = dropped = failed = tokens_in = tokens_out = cache_read = cache_write = second_looks = rescued = 0
     with ThreadPoolExecutor(WORKERS) as pool:
@@ -554,8 +554,4 @@ def judge():
     print(f"Tokens: {tokens_in} in, {cache_read} read from cache, {cache_write} written to cache, {tokens_out} out")
     cost = (tokens_in * 0.10 + cache_read * 0.01 + cache_write * 0.125 + tokens_out * 0.50) / 1_000_000
     print(f"Cost: about ${cost:.2f}")
-    print(f"Wrote {write_report(db, sample_ids)} judged jobs to {OUTPUT_FILE}")
-
-
-if __name__ == "__main__":
-    judge()
+    print(f"Wrote {write_report(db, sample_ids)} judged jobs to {OUTPUT_FILE.name}")

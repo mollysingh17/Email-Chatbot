@@ -2,22 +2,20 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 
-from fresh_jobs.boards import load_watchlist
-from fresh_jobs.filters import classify, load_rules
+from fresh_jobs.find.boards import load_watchlist
+from fresh_jobs.choose.filters import classify, load_rules
 
 DEFAULT_SINCE = "7d"
 
 
-def since_text(args=None):
-    args = sys.argv if args is None else args
-    if "--since" in args and args.index("--since") + 1 < len(args):
-        return args[args.index("--since") + 1]
+def since_text():
+    if "--since" in sys.argv and sys.argv.index("--since") + 1 < len(sys.argv):
+        return sys.argv[sys.argv.index("--since") + 1]
     return DEFAULT_SINCE
 
 
-def since_cutoff(args=None):
-    text = since_text(args)
-    match = re.fullmatch(r"(\d+)([hdw])", text.strip().lower())
+def since_cutoff():
+    match = re.fullmatch(r"(\d+)([hdw])", since_text().strip().lower())
     if not match:
         print("use --since like 24h, 7d or 2w")
         sys.exit(1)

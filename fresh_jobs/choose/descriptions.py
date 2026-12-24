@@ -7,9 +7,9 @@ from functools import lru_cache
 
 import geonamescache
 
-from fresh_jobs.boards import WORKDAY_DELAY, get, load_watchlist, workday_request, workday_session
-from fresh_jobs.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
-from fresh_jobs.picks import final_picks
+from fresh_jobs.find.boards import WORKDAY_DELAY, get, load_watchlist, workday_request, workday_session
+from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
+from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
 
 MAX_CHARS = 8000

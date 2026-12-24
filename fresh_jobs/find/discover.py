@@ -4,22 +4,21 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from pathlib import Path
 
 import requests
 from curl_cffi import requests as browser_requests
 
-from fresh_jobs import vc
-from fresh_jobs.boards import BOARDS, WORKDAY_PAGE, load_watchlist, workday_request, workday_session
-from fresh_jobs.filters import check_location, check_title, load_rules
-from fresh_jobs.store import connect, now
-from fresh_jobs.vc import board_from_link, squash
+from fresh_jobs.find import vc
+from fresh_jobs.find.boards import BOARDS, WORKDAY_PAGE, load_watchlist, workday_request, workday_session
+from fresh_jobs.choose.filters import check_location, check_title, load_rules
+from fresh_jobs.store import SETTINGS, connect, now
+from fresh_jobs.find.vc import board_from_link, squash
 
 SIMPLIFY = {
     "simplify new grad": "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json",
     "simplify internships": "https://raw.githubusercontent.com/SimplifyJobs/Summer2026-Internships/dev/.github/scripts/listings.json",
 }
-MY_LIST = Path(__file__).resolve().parent.parent / "my_companies.txt"
+MY_LIST = SETTINGS / "my_companies.txt"
 WEBSITE = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?$", re.I)
 LOOKUP_WORKERS = 32
 CHECK_WORKERS = 24
@@ -475,7 +474,7 @@ CHECK = [("Finding companies that moved to a new board", find_moved), ("Checking
          ("Turning off copied boards", turn_off_copies), ("Adding boards to your sync", watch_boards)]
 
 
-def main():
+def discover():
     db = connect()
     make_tables(db)
     steps = CHECK if "check" in sys.argv[1:] else FIND + CHECK
@@ -484,7 +483,3 @@ def main():
         print(f"\n[{number}/{len(steps)}] {title}", flush=True)
         step(db)
         print(f"  took {(time.time() - started) / 60:.1f} min", flush=True)
-
-
-if __name__ == "__main__":
-    main()

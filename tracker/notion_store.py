@@ -72,5 +72,10 @@ def create_application(company, role, status, date_applied=None):
     }
     if date_applied:
         properties["Date Applied"] = {"date": {"start": date_applied}}
-    notion.pages.create(parent={"type": "data_source_id", "data_source_id": get_data_source_id()},
-                        properties=properties)
+    page = notion.pages.create(parent={"type": "data_source_id", "data_source_id": get_data_source_id()},
+                               properties=properties)
+    return page["id"]
+
+
+def remove_application(page_id):
+    notion.pages.update(page_id=page_id, in_trash=True)

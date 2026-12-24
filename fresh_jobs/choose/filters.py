@@ -3,11 +3,12 @@ import re
 import tomllib
 import unicodedata
 from functools import lru_cache
-from pathlib import Path
 
 import geonamescache
 
-RULES_PATH = Path(__file__).resolve().parent.parent / "filters.toml"
+from fresh_jobs.store import SETTINGS
+
+RULES_PATH = SETTINGS / "filters.toml"
 TEAM_MANAGER = re.compile(r"\bmanagers?\b", re.I)
 STATE_CODE = re.compile(r"[A-Z]{2}")
 REMOTE_WORD = re.compile(r"\bremote\b", re.I)
