@@ -17,7 +17,7 @@ drop_job = [
   '(mechanical|electrical|structural|manufacturing|industrialization) engineer', '\btpm\b',
   '\bav (engineer|operations|production)', 'account executive', '\brecruit',
   '\brepresentative\b', '\bdesigner\b',
-  '^(?!.*\b(engineer|developer|ai|ml|agentic|llm|machine learning)\b).*\bdata scientists?\b', '\bgeneral application\b',
+  '^(?!.*\b(engineer|developer|ai|ml|agentic|llm|machine learning)\b).*\bdata scientists?\b', '\bgeneral (application|interest)\b',
   'market research', 'business partner', 'mobility partner', '\bwriter\b', '\bcopywriter\b',
   '\bproducer\b', '\badmin\b', 'system(s)? administrator', '\bsysadmin', 'network administrator',
   '\bisso\b', '\bissm\b', 'information systems? security (officer|manager)', 'field service (engineer|rep|technician)', '\bcounsel\b',
