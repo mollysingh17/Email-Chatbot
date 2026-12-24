@@ -238,13 +238,19 @@ def careers_links(page):
     return found[:3]
 
 
-def search_website(website):
+def is_own(company, website, token):
+    names = [squash(company), squash(host_of(website).rsplit(".", 1)[0])]
+    token = squash(token.replace("%20", " "))
+    return any(name and (name in token or token in name) for name in names)
+
+
+def search_website(company, website):
     home = fetch_site(website)
     if not home:
         return "site blocked us or is down", []
-    boards = boards_in(home.text)
-    if boards:
-        return "website", boards
+    found = boards_in(home.text)
+    if any(is_own(company, website, token) for _, token in found):
+        return "website", found
     other = OTHER_ATS.findall(home.text)
     seen = {home.url}
     queue = careers_links(home) or [urljoin(home.url, "/careers"), urljoin(home.url, "/jobs")]
@@ -260,9 +266,12 @@ def search_website(website):
                 boards = boards_in(page.url + " " + page.text)
                 other += OTHER_ATS.findall(page.url + " " + page.text)
                 following += careers_links(page)
-            if boards:
-                return "website", boards
+            found += [board for board in boards if board not in found]
+            if any(is_own(company, website, token) for _, token in boards):
+                return "website", found
         queue = following
+    if found:
+        return "someone else's board", found
     return (f"other: {other[0].lower().strip('.')}" if other else "nothing found"), []
 
 
@@ -314,14 +323,16 @@ def check_company(company):
     website = None
     try:
         website = company_website(company["url"])
-        result, links = search_website(website) if website else ("no website listed", [])
+        result, links = search_website(name, website) if website else ("no website listed", [])
+        links.sort(key=lambda link: not is_own(name, website, link[1]))
         opened = [(ats, token, open_board(ats, token)) for ats, token in links[:3]]
         boards = [found for found in opened if found[2]]
         if links and not boards:
             result = "board has no open jobs"
-        if not links and not result.startswith("other"):
-            boards = guess_board(name)
-            result = "name guess" if boards else result
+        if result == "someone else's board" or (not links and not result.startswith("other")):
+            guess = guess_board(name)
+            result = "name guess" if guess and not boards else result
+            boards += guess
     except (requests.RequestException, ValueError) as error:
         return company, website, f"error: {type(error).__name__}", []
     return company, website, result, boards
