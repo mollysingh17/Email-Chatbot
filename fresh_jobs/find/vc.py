@@ -37,6 +37,7 @@ BOARD_LINKS = [
     ("ashby", re.compile(r"(?:jobs\.ashbyhq\.com|api\.ashbyhq\.com/posting-api/job-board)/([A-Za-z0-9_.%-]+)", re.I)),
     ("workday", re.compile(r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]+)", re.I)),
 ]
+ORACLE_LINK = re.compile(r"https?://([a-z0-9.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/(?:[^/]+/)?sites/([^/?#]+)", re.I)
 NOT_BOARDS = {"embed", "v1", "boards", "js", "jobs", "job_app", "job_board", "wday", "ashby-embed-demo-org"}
 OTHER_ATS = re.compile(r"workable\.com|rippling\.com|smartrecruiters\.com|bamboohr\.com|breezy\.hr|jobs\.gem\.com|recruitee\.com|teamtailor\.com|comeet\.com|icims\.com|jobvite\.com|paylocity\.com|personio\.|pinpointhq\.com|dover\.com|workatastartup\.com|ultipro\.com|adp\.com|trinethire\.com", re.I)
 CAREERS = re.compile(r"career|\bjobs?\b|join|hiring|open-?(?:roles|positions)|work-(?:with|at)-|opportunit", re.I)
@@ -107,6 +108,9 @@ def boards_in(text):
 
 
 def board_from_link(url):
+    oracle = ORACLE_LINK.match(url or "")
+    if oracle:
+        return "oracle", "|".join(oracle.groups())
     return next(iter(boards_in(url or "")), None)
 
 
