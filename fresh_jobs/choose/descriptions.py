@@ -8,7 +8,7 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import WORKDAY_DELAY, ashby_page, get, load_watchlist, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import WORKDAY_DELAY, ashby_page, get, load_watchlist, oracle_api, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
@@ -97,6 +97,15 @@ def workday_country(rules, info):
     return country
 
 
+def oracle_text(token, job_id):
+    host, site = token.split("|")
+    found = oracle_api(host, "recruitingCEJobRequisitionDetails", f'ById;Id="{job_id.split(":")[1]}",siteNumber={site}')
+    if not found:
+        raise ValueError("not on the board anymore")
+    parts = ["ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr"]
+    return "\n\n".join(text for text in (to_text(found[0][part]) for part in parts) if text)[:MAX_CHARS]
+
+
 def workday_texts(token, job_ids):
     rules = load_rules()
     tenant, server, site = [part.strip() for part in token.split("|")]
@@ -126,7 +135,7 @@ def company_texts(ats, token, job_ids):
         for job_id in job_ids:
             yield job_id, texts.get(job_id) or ValueError("not on the board anymore")
         return
-    fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text}.get(ats)
+    fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")

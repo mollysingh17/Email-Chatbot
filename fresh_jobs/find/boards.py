@@ -13,10 +13,13 @@ from fresh_jobs.store import DB_PATH, SETTINGS
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; fresh-jobs/0.2)"}
 DELAY_SECONDS = 1.0
+ORACLE_PAGE = 200
 WORKDAY_PAGE = 20
 WORKDAY_DELAY = 0.5
 WORKDAY_TRIES = 5
 WORKDAY_CAP = 2000
+WORKDAY_BATCH_JOBS = 1900
+WORKDAY_BATCH_GROUPS = 200
 WORKDAY_HUGE = 20000
 CLOSE_ENOUGH = 0.995
 US_NAME = re.compile(r"United States( of America)?|USA|US", re.I)
@@ -27,9 +30,9 @@ MANY_PLACES = re.compile(r"^\d+ locations?$", re.I)
 WATCHLIST = SETTINGS / "watchlist.csv"
 
 
-def get(url):
+def get(url, timeout=20):
     time.sleep(DELAY_SECONDS)
-    response = requests.get(url, headers=HEADERS, timeout=20)
+    response = requests.get(url, headers=HEADERS, timeout=timeout)
     response.raise_for_status()
     return response.json()
 
@@ -117,6 +120,29 @@ def ashby_board(token):
         }
 
 
+def oracle_api(host, resource, finder, expand=""):
+    return get(f"https://{host}/hcmRestApi/resources/latest/{resource}?onlyData=true&finder={finder}{expand}", timeout=60)["items"]
+
+
+def oracle_board(token):
+    host, site = token.split("|")
+    offset, total = 0, 1
+    while offset < total:
+        found = oracle_api(host, "recruitingCEJobRequisitions",
+                           f"findReqs;siteNumber={site},limit={ORACLE_PAGE},offset={offset},sortBy=POSTING_DATES_DESC",
+                           "&expand=requisitionList.secondaryLocations")[0]
+        for job in found["requisitionList"]:
+            yield {
+                "job_id": f"{host}:{job['Id']}",
+                "title": job["Title"],
+                "location": all_places(job["PrimaryLocation"], [place["Name"] for place in job["secondaryLocations"]]),
+                "url": f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{job['Id']}",
+                "published": to_iso(job["PostedDate"]),
+            }
+        total = found["TotalJobsCount"]
+        offset += ORACLE_PAGE
+
+
 def listed_date(posted_on):
     match = POSTED_AGO.search(posted_on or "")
     if not match:
@@ -201,9 +227,20 @@ def expected_total(facets):
     return max([WORKDAY_CAP] + sizes[:1])
 
 
+def batches(groups):
+    batch, size = [], 0
+    for group, count in groups.items():
+        if batch and (size + count > WORKDAY_BATCH_JOBS or len(batch) == WORKDAY_BATCH_GROUPS):
+            yield batch, size
+            batch, size = [], 0
+        batch.append(group)
+        size += count
+    yield batch, size
+
+
 def split_cost(facet):
     split_again = facet["biggest"] / 2 if facet["biggest"] >= WORKDAY_CAP else 0
-    return len(facet["groups"]) + (facet["covers"] + split_again) / WORKDAY_PAGE
+    return len(list(batches(facet["groups"]))) + (facet["covers"] + split_again) / WORKDAY_PAGE
 
 
 def workday_read(session, page_url, facets, expected=None):
@@ -216,8 +253,8 @@ def workday_read(session, page_url, facets, expected=None):
         expected = expected or expected_total(choices)
         choices.sort(key=lambda f: (f["covers"] < expected * CLOSE_ENOUGH, split_cost(f)))
         for facet in choices[:3]:
-            for group, size in facet["groups"].items():
-                part, _ = workday_read(session, page_url, {**facets, facet["name"]: [group]}, size)
+            for batch, size in batches(facet["groups"]):
+                part, _ = workday_read(session, page_url, {**facets, facet["name"]: batch}, size)
                 found.update(part)
             if len(found) >= expected * CLOSE_ENOUGH:
                 return found, expected
@@ -323,6 +360,7 @@ BOARDS = {
     "lever": lever_board,
     "ashby": ashby_board,
     "workday": workday_board,
+    "oracle": oracle_board,
 }
 
 
