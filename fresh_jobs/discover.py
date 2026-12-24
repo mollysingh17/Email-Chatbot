@@ -256,6 +256,30 @@ def check_board(rules, row):
     return row, "ok" if fit else "no fit" if total else "empty", total, fit, None
 
 
+def find_moved(db):
+    names = [row["company"] for row in db.execute(
+        "SELECT DISTINCT company FROM companies WHERE status = 'broken' OR (status = 'watch' AND company IN "
+        "(SELECT company FROM runs WHERE error LIKE 'HTTP 404%' AND ran_at = (SELECT MAX(ran_at) FROM runs)))")]
+    known = {(row["ats"], row["token"].lower()) for row in db.execute("SELECT ats, token FROM companies")}
+    boards = {}
+    failed = 0
+    with ThreadPoolExecutor(CHECK_WORKERS) as pool:
+        futures = {pool.submit(vc.guess_board, name): name for name in names}
+        for future in as_completed(futures):
+            name = futures[future]
+            try:
+                found = future.result()
+            except (requests.RequestException, ValueError):
+                failed += 1
+                continue
+            for ats, token, board in found:
+                if (ats, token.lower()) not in known:
+                    add_board(boards, ats, token, name, "moved", listings=board["listings"], last_posted=board["last_posted"])
+                    print(f"  {name}: now on {ats} {token}")
+    print(f"  {len(names)} companies with a broken board, {save_boards(db, boards)} new boards found"
+          + (f", {failed} failed and will be tried next time" if failed else ""), flush=True)
+
+
 def check_boards(db):
     pinned = pinned_boards()
     rows = [dict(row) for row in db.execute("SELECT ats, token, company, status FROM companies WHERE status IN "
@@ -397,8 +421,8 @@ def watch_boards(db):
 
 
 FIND = [("Reading Simplify and the VC job pages", find_from_links), ("Looking up companies the VCs funded", find_from_companies)]
-CHECK = [("Checking which boards have jobs for you", check_boards), ("Turning off copied boards", turn_off_copies),
-         ("Adding boards to your sync", watch_boards)]
+CHECK = [("Finding companies that moved to a new board", find_moved), ("Checking which boards have jobs for you", check_boards),
+         ("Turning off copied boards", turn_off_copies), ("Adding boards to your sync", watch_boards)]
 
 
 def main():
