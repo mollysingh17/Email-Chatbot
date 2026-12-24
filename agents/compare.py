@@ -53,7 +53,7 @@ def main():
     options = argparse.ArgumentParser(prog="python -m agents.compare")
     options.add_argument("goal", nargs="?", default=GOAL)
     options.add_argument("--searches", type=int, default=5)
-    options.add_argument("--models", nargs="+", choices=list(MODELS), default=["haiku", "sonnet"])
+    options.add_argument("--models", nargs="+", choices=list(MODELS), default=["sonnet", "opus"])
     options = options.parse_args()
     real = connect()
     make_tables(real)

@@ -3,10 +3,12 @@ import html
 import ipaddress
 import re
 import socket
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 from urllib.parse import urljoin
 
+import requests
 from anthropic import beta_tool
 from pydantic import BaseModel
 
@@ -20,10 +22,9 @@ from shared import runs
 SOURCE = "discovery agent"
 GOAL = "Find companies hiring new grad and junior software, AI, data or forward deployed engineers in New York that we don't have yet."
 JOB_BOARDS = ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co", "myworkdayjobs.com"]
-OFF_LIMITS = ["linkedin.com", "indeed.com", "glassdoor.com", "ziprecruiter.com", "getro.com", "consider.com", "workatastartup.com",
-              "ycombinator.com", "builtin.com", "builtinnyc.com", "builtinsf.com", "builtinla.com", "builtinboston.com", "builtinaustin.com",
-              "builtinchicago.org", "builtinseattle.com", "builtincolorado.com", "substack.com", "beehiiv.com", "gmnyc.com"]
-NEWSLETTER_HOSTS = ("substackcdn.com", "media.beehiiv.com")
+OFF_LIMITS = ["linkedin.com", "indeed.com", "glassdoor.com", "ziprecruiter.com", "getro.com", "consider.com", "workatastartup.com"]
+SITE_PAUSE = 3
+SITE_PAGES = 30
 PAGE_CHARS = 10000
 MAX_BOARDS = 25
 MAX_COMPANIES = 10
@@ -42,7 +43,7 @@ How to work:
 - Start from what past searches found. Don't repeat them. Go toward what worked.
 - If two searches of one kind find nothing new, change the kind: another role, industry, city, investor, startup directory, funding news or niche job board.
 - Big well-known companies are almost all covered already. Small and new companies are where the gaps are.
-- Searches are limited, but opening pages and investigating companies are not. When a source has new boards, open its other pages too before you search again or stop.
+- Searches are limited. Opening pages and investigating companies don't use them up, but you can open at most {SITE_PAGES} pages per site. When a source has new boards, open its other pages too before you search again or stop.
 - Every new job board you come across is tested and saved by the tools. You never decide whether a board is good.
 - When a page names companies without job board links, pass them to investigate with their websites.
 - Use save_find for places worth coming back to: startup directories, niche job boards, job systems we can't read, and jobs posted only on a company's own site.
@@ -76,19 +77,6 @@ def is_public(url):
         return False
 
 
-def read_page(url):
-    if not url.startswith(("http://", "https://")) or not is_public(url):
-        raise ValueError("that address doesn't work")
-    if off_limits(url):
-        raise ValueError("this site doesn't allow automated reading, try another source")
-    page = vc.fetch_site(url)
-    if page is None:
-        raise ValueError("the page didn't open")
-    if off_limits(page.url) or "x-sub" in page.headers or any(host in page.text[:20000] for host in NEWSLETTER_HOSTS):
-        raise ValueError("this site doesn't allow automated reading, try another source")
-    return page
-
-
 def page_text(page):
     text = re.sub(r"<(script|style|svg|noscript)\b.*?</\1>", " ", page.text, flags=re.S | re.I)
     text = vc.ANCHOR.sub(lambda link: f" {link[2]} ({urljoin(page.url, html.unescape(link[1]))}) ", text)
@@ -102,6 +90,9 @@ class Discovery:
         self.searches_left = max_searches
         self.saved = []
         self.finds = []
+        self.pages = {}
+        self.visits = {}
+        self.refused = set()
         self.agent = Agent("discovery", SYSTEM, [beta_tool(tool) for tool in (self.search_web, self.open_page, self.investigate, self.save_find)], model)
 
     def known_boards(self):
@@ -109,6 +100,34 @@ class Discovery:
         for row in self.db.execute("SELECT ats, token, status FROM companies"):
             known.setdefault((row["ats"], row["token"].lower()), row["status"])
         return known
+
+    def read_page(self, url):
+        if url in self.pages:
+            return self.pages[url]
+        if not url.startswith(("http://", "https://")) or not is_public(url):
+            raise ValueError("that address doesn't work")
+        site = vc.host_of(url).removeprefix("www.")
+        if off_limits(url) or site in self.refused:
+            raise ValueError("this site doesn't allow automated reading, try another source")
+        count, last = self.visits.get(site, (0, 0))
+        if count >= SITE_PAGES:
+            raise ValueError(f"you already opened {SITE_PAGES} pages on this site, try another source")
+        time.sleep(max(0, last + SITE_PAUSE - time.time()))
+        try:
+            page = requests.get(url, headers=vc.HEADERS, timeout=vc.SITE_TIMEOUT)
+        except (requests.RequestException, ValueError):
+            raise ValueError("the page didn't open")
+        finally:
+            self.visits[site] = count + 1, time.time()
+        if page.status_code in (401, 403, 429):
+            self.refused.add(site)
+            raise ValueError(f"the site refused (HTTP {page.status_code}), so leave it alone for this run and try another source")
+        if off_limits(page.url):
+            raise ValueError("this site doesn't allow automated reading, try another source")
+        if not page.ok or "html" not in page.headers.get("content-type", "html"):
+            raise ValueError("the page didn't open")
+        self.pages[url] = page
+        return page
 
     def test_boards(self, boards):
         with ThreadPoolExecutor(8) as pool:
@@ -178,7 +197,7 @@ class Discovery:
             url: The full address.
             part: Long pages come in parts. Ask for part 2 to read on.
         """
-        page = read_page(url)
+        page = self.read_page(url)
         text = page_text(page)
         parts = max(1, -(-len(text) // PAGE_CHARS))
         _, lines, summary = self.take_in(vc.boards_in(page.url + " " + page.text))
@@ -224,7 +243,7 @@ class Discovery:
             name: Name of the site or company.
             proof: A few words copied exactly from the page that show it is what you say, such as the job title.
         """
-        if len(vc.squash(proof)) < 6 or vc.squash(proof) not in vc.squash(page_text(read_page(url))):
+        if len(vc.squash(proof)) < 6 or vc.squash(proof) not in vc.squash(page_text(self.read_page(url))):
             return "Not saved, that proof isn't on the page."
         self.db.execute("INSERT OR REPLACE INTO agent_finds VALUES (?, ?, ?, ?, ?)", (url, kind, name, proof, now()))
         self.db.commit()
