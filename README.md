@@ -48,7 +48,6 @@ Reads job boards straight from the companies instead of LinkedIn, filters out wh
 * Web page: search, save, mark as applied (adds it to Notion) or not interested
 * Cheap: a run over 600,000 postings from 2,400 job boards cost about $0.83 in AI
 
-![Architecture](docs/architecture.png)
 
 **Run**
 
