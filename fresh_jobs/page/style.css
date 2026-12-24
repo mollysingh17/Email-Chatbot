@@ -514,6 +514,29 @@ a.button:active {
 
 .row-day {
   flex: none;
+  text-align: right;
+}
+
+.row-day strong {
+  display: block;
+  font-weight: 800;
+  color: #A80F62;
+}
+
+.row-reason {
+  font-size: 14px;
+  font-weight: 700;
+  color: #A80F62;
+}
+
+.tally {
+  margin: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid #F3BEDB;
+}
+
+.tally strong {
+  font-weight: 800;
 }
 
 .repost {
@@ -577,6 +600,50 @@ a.button:active {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.toast {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 12px 14px 12px 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: #FFFFFF;
+  background: #3D0A28;
+  border: 1px solid #FF9FD2;
+  border-radius: 24px;
+  box-shadow: 0 12px 34px rgba(90,5,55,0.4);
+}
+
+.reasons {
+  display: contents;
+}
+
+.reasons .button {
+  padding: 0 14px;
+  color: #FFFFFF;
+  background: transparent;
+  border-color: #FF9FD2;
+  box-shadow: none;
+}
+
+.close {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
 }
 
 .read {
