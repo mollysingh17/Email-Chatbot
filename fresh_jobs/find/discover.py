@@ -245,13 +245,6 @@ def fits(rules, job):
 
 def why_broken(row, error):
     code = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
-    if code == 404 and row["ats"] == "ashby":
-        try:
-            page = requests.get(f"https://jobs.ashbyhq.com/{row['token']}", timeout=20).text
-        except requests.RequestException:
-            page = ""
-        if '"jobPostings":[{' in page:
-            return "feed turned off, but its web page still lists jobs"
     if code in (404, 410, 422) or (code == 500 and row["ats"] == "workday"):
         return "nothing at this address anymore"
     if code == 403:

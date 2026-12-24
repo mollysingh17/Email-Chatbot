@@ -6,8 +6,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import lru_cache
 
 import geonamescache
+import requests
 
-from fresh_jobs.find.boards import WORKDAY_DELAY, get, load_watchlist, workday_request, workday_session
+from fresh_jobs.find.boards import WORKDAY_DELAY, ashby_page, get, load_watchlist, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
@@ -46,8 +47,20 @@ def lever_text(token, job_id):
     return "\n\n".join(p.strip() for p in parts if p and p.strip())[:MAX_CHARS]
 
 
+def ashby_page_text(token, job_id):
+    posting = ashby_page(f"{token}/{job_id}")[0].get("posting")
+    if not posting:
+        raise ValueError("not on the board anymore")
+    return to_text(posting["descriptionHtml"])
+
+
 def ashby_texts(token):
-    data = get(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
+    try:
+        data = get(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
+    except requests.HTTPError as error:
+        if error.response.status_code != 404:
+            raise
+        return None
     return {
         job["id"]: (job.get("descriptionPlain") or to_text(job.get("descriptionHtml")))[:MAX_CHARS]
         for job in data.get("jobs", [])
@@ -108,12 +121,12 @@ def company_texts(ats, token, job_ids):
     if ats == "workday":
         yield from workday_texts(token, job_ids)
         return
-    if ats == "ashby":
-        texts = ashby_texts(token)
+    texts = ashby_texts(token) if ats == "ashby" else None
+    if texts is not None:
         for job_id in job_ids:
             yield job_id, texts.get(job_id) or ValueError("not on the board anymore")
         return
-    fetch = {"greenhouse": greenhouse_text, "lever": lever_text}.get(ats)
+    fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")

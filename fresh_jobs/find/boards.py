@@ -1,4 +1,5 @@
 import csv
+import json
 import re
 import sqlite3
 import time
@@ -20,6 +21,8 @@ WORKDAY_HUGE = 20000
 CLOSE_ENOUGH = 0.995
 US_NAME = re.compile(r"United States( of America)?|USA|US", re.I)
 POSTED_AGO = re.compile(r"posted (today|yesterday|(\d+) days? ago)", re.I)
+ASHBY_DATA = "window.__appData = "
+POSTED_DAY = re.compile(r'"datePosted":"(\d{4}-\d\d-\d\d)')
 MANY_PLACES = re.compile(r"^\d+ locations?$", re.I)
 WATCHLIST = SETTINGS / "watchlist.csv"
 
@@ -42,6 +45,10 @@ def to_iso(value):
         return None
 
 
+def all_places(first, others):
+    return "; ".join(dict.fromkeys(place for place in [first, *others] if place))
+
+
 def greenhouse_board(token):
     data = get(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs")
     for job in data.get("jobs", []):
@@ -56,22 +63,55 @@ def greenhouse_board(token):
 
 def lever_board(token):
     for job in get(f"https://api.lever.co/v0/postings/{token}?mode=json"):
+        places = job.get("categories") or {}
         yield {
             "job_id": job["id"],
             "title": job.get("text"),
-            "location": (job.get("categories") or {}).get("location"),
+            "location": all_places(places.get("location"), places.get("allLocations") or []),
             "url": job.get("hostedUrl"),
             "published": to_iso(job.get("createdAt")),
         }
 
 
+def ashby_page(path):
+    time.sleep(DELAY_SECONDS)
+    response = requests.get(f"https://jobs.ashbyhq.com/{path}", headers=HEADERS, timeout=20)
+    response.raise_for_status()
+    start = response.text.index(ASHBY_DATA) + len(ASHBY_DATA)
+    return json.JSONDecoder().raw_decode(response.text, start)[0], response.text
+
+
+def ashby_page_board(token):
+    postings = ashby_page(token)[0]["jobBoard"]["jobPostings"]
+    known = known_dates("ashby", "")
+    rules = load_rules()
+    for job in postings:
+        published = known.get(job["id"], (None, None))[1]
+        if published is None and check_title(rules, job["title"] or "")[0] != "drop":
+            day = POSTED_DAY.search(ashby_page(f"{token}/{job['id']}")[1])
+            published = to_iso(day.group(1)) if day else None
+        yield {
+            "job_id": job["id"],
+            "title": job["title"],
+            "location": all_places(job["locationName"], [place["locationName"] for place in job["secondaryLocations"]]),
+            "url": f"https://jobs.ashbyhq.com/{token}/{job['id']}",
+            "published": published,
+        }
+
+
 def ashby_board(token):
-    data = get(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
+    try:
+        data = get(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
+    except requests.HTTPError as error:
+        if error.response.status_code != 404:
+            raise
+        yield from ashby_page_board(token)
+        return
     for job in data.get("jobs", []):
         yield {
             "job_id": job["id"],
             "title": job.get("title"),
-            "location": job.get("location"),
+            "location": all_places(job.get("location"), [place.get("location") for place in job.get("secondaryLocations") or []]),
             "url": job.get("jobUrl"),
             "published": to_iso(job.get("publishedAt")),
         }
