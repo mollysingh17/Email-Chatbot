@@ -254,7 +254,7 @@ def workday_list(session, page_url):
     found, expected = workday_read(session, page_url, only_us or {})
     if size >= WORKDAY_CAP:
         print(f"  {company}: read {len(found)} of about {expected} jobs", flush=True)
-    return list(found.values())
+    return [posting for path, posting in found.items() if path]
 
 
 def workday_detail(session, detail_url):
@@ -268,10 +268,14 @@ def workday_detail(session, detail_url):
     return location or None, to_iso(info.get("startDate"))
 
 
+def workday_api(tenant, server, site):
+    return f"https://{tenant}.{server}.myworkdayjobs.com/wday/cxs/{tenant.replace('-', '_')}/{site}"
+
+
 def workday_board(token):
     tenant, server, site = [part.strip() for part in token.split("|")]
     host = f"https://{tenant}.{server}.myworkdayjobs.com"
-    api = f"{host}/wday/cxs/{tenant}/{site}"
+    api = workday_api(tenant, server, site)
     prefix = f"{tenant}:"
     known = known_dates("workday", prefix)
     rules = load_rules()

@@ -9,7 +9,7 @@ import requests
 from curl_cffi import requests as browser_requests
 
 from fresh_jobs.find import vc
-from fresh_jobs.find.boards import BOARDS, WORKDAY_PAGE, load_watchlist, workday_request, workday_session
+from fresh_jobs.find.boards import BOARDS, WORKDAY_PAGE, load_watchlist, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import check_location, check_title, load_rules
 from fresh_jobs.store import SETTINGS, connect, now
 from fresh_jobs.find.vc import board_from_link, squash
@@ -216,7 +216,7 @@ def us_facet(facets):
 def workday_sample(token, rules):
     tenant, server, site = [part.strip() for part in token.split("|")]
     host = f"https://{tenant}.{server}.myworkdayjobs.com"
-    url = f"{host}/wday/cxs/{tenant}/{site}/jobs"
+    url = f"{workday_api(tenant, server, site)}/jobs"
     session = workday_session(host, site)
     first = workday_request(session, "POST", url, {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": 0, "searchText": ""})
     total = first.get("total") or 0
@@ -272,7 +272,7 @@ def other_server(row, servers):
     for other in servers:
         if other == server:
             continue
-        url = f"https://{tenant}.{other}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
+        url = f"{workday_api(tenant, other, site)}/jobs"
         payload = {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": 0, "searchText": ""}
         response = browser_requests.post(url, json=payload, impersonate="chrome", timeout=20)
         if response.status_code == 200:

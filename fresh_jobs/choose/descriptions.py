@@ -8,7 +8,7 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import WORKDAY_DELAY, ashby_page, get, load_watchlist, workday_request, workday_session
+from fresh_jobs.find.boards import WORKDAY_DELAY, ashby_page, get, load_watchlist, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
@@ -101,7 +101,7 @@ def workday_texts(token, job_ids):
     rules = load_rules()
     tenant, server, site = [part.strip() for part in token.split("|")]
     host = f"https://{tenant}.{server}.myworkdayjobs.com"
-    api = f"{host}/wday/cxs/{tenant}/{site}"
+    api = workday_api(tenant, server, site)
     session = workday_session(host, site)
     for job_id in job_ids:
         time.sleep(WORKDAY_DELAY)
