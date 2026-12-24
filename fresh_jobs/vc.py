@@ -24,7 +24,9 @@ VCS = {
     "lerer hippeau": ("https://www.lererhippeau.com/portfolio", r'href="([^"]+)" target="_blank" class="link-holder[^>]*><div class="website-url">Visit</div><div class="website-url">([^<]+)', r"\?([a-z0-9]+)_page=2"),
     "notable": ("https://www.notablecap.com/companies", r'role="listitem"[^>]*>(?:<div[^>]*>)*<a [^>]*href="([^"]+)"[^>]*><[^>]*alt="([^"]+)"', r"\?([a-z0-9]+)_page=2"),
     "revolution": ("https://www.revolution.com/portfolio", r'href="([^"]+)"[^>]*class="portfolio_link-full[^>]*></a>.{0,250}?company-name">([^<]+)', r"\?([a-z0-9]+)_page=2"),
+    "y combinator": ("https://yc-oss.github.io/api/companies/hiring.json", None, None),
 }
+YC_PLACES = {"United States of America", "Remote"}
 VC_HOSTS = {urlparse(url).netloc.removeprefix("www.") for url, _, _ in VCS.values()}
 VISIT = re.compile(r'href="(https?://[^"]+)"[^>]*aria-label="Visit the', re.I)
 OUTSIDE = re.compile(r'href=\\?"(https?://[^"\\]+)')
@@ -92,7 +94,10 @@ def squash(name):
 def boards_in(text):
     text = html.unescape(text).replace("\\/", "/").replace("\\u002F", "/")
     found = []
+    lowered = text.lower()
     for ats, pattern in BOARD_LINKS:
+        if ats not in lowered:
+            continue
         skip = NOT_BOARDS - {"jobs"} if ats == "workday" else NOT_BOARDS
         for match in pattern.finditer(text):
             token = "|".join(match.groups())
@@ -187,8 +192,15 @@ def read_a16z():
 JOB_PAGES = {"index ventures": read_index, "greylock": read_greylock, "a16z": read_a16z}
 
 
+def read_yc(companies):
+    return {company["name"].strip(): company["website"] for company in companies
+            if company["website"] and squash(company["name"]) and YC_PLACES & set(company["regions"])}
+
+
 def read_vc(vc):
     start, pattern, pager = VCS[vc]
+    if pattern is None:
+        return read_yc(json.loads(fetch_vc(start)))
     pattern = re.compile(pattern, re.S)
     text = fetch_vc(start)
     matches = list(pattern.finditer(text))
