@@ -22,8 +22,8 @@ def sync():
     saving = 0.0
     sizes = dict(db.execute("SELECT company, MAX(found) FROM runs WHERE error IS NULL GROUP BY company").fetchall())
     rows = sorted(load_watchlist(), key=lambda row: sizes.get(row["company"]) or 0, reverse=True)
-    with ThreadPoolExecutor(SYNC_WORKERS) as pool:
-        futures = {pool.submit(fetch_company, row): row for row in rows}
+    with ThreadPoolExecutor(SYNC_WORKERS) as pool, ThreadPoolExecutor(1) as eightfold:
+        futures = {(eightfold if row["ats"] == "eightfold" else pool).submit(fetch_company, row): row for row in rows}
         results = ((futures[future], *future.result()) for future in as_completed(futures))
         for done, (row, jobs, error) in enumerate(results, 1):
             step = f"[{done}/{len(rows)}]"

@@ -17,8 +17,9 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; fresh-jobs/0.2)"}
 DELAY_SECONDS = 1.0
 ORACLE_PAGE = 200
 EIGHTFOLD_PAGE = 10
-EIGHTFOLD_DELAY = 0.5
+EIGHTFOLD_DELAY = 0.8
 EIGHTFOLD_SLOW = 8
+EIGHTFOLD_WAIT = 60
 EIGHTFOLD_TRIES = 8
 EIGHTFOLD_OLD_DAYS = 30
 EIGHTFOLD_ENTRY = re.compile(r"/careers/job/(\d+)-?([^?<]*)[^<]*</loc>.*?<lastmod>(\d{4}-\d\d-\d\d)", re.S)
@@ -174,13 +175,17 @@ class Eightfold:
                 if not left:
                     raise
                 runs.count(retries=1)
+                pause(EIGHTFOLD_WAIT)
                 continue
-            if response.status_code != 429 and response.status_code < 500:
+            refused = response.status_code == 403 and "PCSX" not in response.text
+            if response.status_code != 429 and response.status_code < 500 and not refused:
                 self.delay = max(EIGHTFOLD_DELAY, self.delay * 0.9)
                 break
             runs.count(retries=1)
             if response.status_code == 429:
                 self.delay = EIGHTFOLD_SLOW
+            elif left:
+                pause(EIGHTFOLD_WAIT)
         response.raise_for_status()
         return response
 
@@ -189,7 +194,7 @@ class Eightfold:
             try:
                 return self.get(path).json()["data"]
             except requests.HTTPError as error:
-                if error.response.status_code != 403:
+                if "PCSX" not in error.response.text:
                     raise
                 self.older_api = True
         return self.get(older_path).json()
@@ -246,7 +251,7 @@ def eightfold_board(token):
             continue
         if job_id in saved:
             found[job_id] = saved[job_id]
-        elif saved or day >= old[:10]:
+        elif saved or day > old[:10]:
             try:
                 found[job_id] = site.job(site.details(job_id))
             except requests.HTTPError as error:

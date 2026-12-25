@@ -4,7 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
@@ -38,6 +38,7 @@ BOARD_LINKS = [
     ("workday", re.compile(r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]+)", re.I)),
 ]
 ORACLE_LINK = re.compile(r"https?://([a-z0-9.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/(?:[^/]+/)?sites/([^/?#]+)", re.I)
+EIGHTFOLD_LINK = re.compile(r"https?://([a-z0-9.-]+)/careers(?:/job/|\?(?:.*&)?pid=)\d{11,}", re.I)
 NOT_BOARDS = {"embed", "v1", "boards", "js", "jobs", "job_app", "job_board", "wday", "ashby-embed-demo-org"}
 OTHER_ATS = re.compile(r"workable\.com|rippling\.com|smartrecruiters\.com|bamboohr\.com|breezy\.hr|jobs\.gem\.com|recruitee\.com|teamtailor\.com|comeet\.com|icims\.com|jobvite\.com|paylocity\.com|personio\.|pinpointhq\.com|dover\.com|workatastartup\.com|ultipro\.com|adp\.com|trinethire\.com", re.I)
 CAREERS = re.compile(r"career|\bjobs?\b|join|hiring|open-?(?:roles|positions)|work-(?:with|at)-|opportunit", re.I)
@@ -111,6 +112,11 @@ def board_from_link(url):
     oracle = ORACLE_LINK.match(url or "")
     if oracle:
         return "oracle", "|".join(oracle.groups())
+    eightfold = EIGHTFOLD_LINK.match(url or "")
+    if eightfold:
+        host = eightfold.group(1).lower()
+        name = host.split(".")[0 if host.endswith(".eightfold.ai") else -2]
+        return "eightfold", f"{host}|{parse_qs(urlparse(url).query).get('domain', [name + '.com'])[0]}"
     return next(iter(boards_in(url or "")), None)
 
 
