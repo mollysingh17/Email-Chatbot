@@ -1,6 +1,5 @@
 import html
 import re
-import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import lru_cache
@@ -8,10 +7,11 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import WORKDAY_DELAY, ashby_page, get, load_watchlist, oracle_api, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import WORKDAY_DELAY, Eightfold, ashby_page, get, load_watchlist, oracle_api, pause, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
+from shared import runs
 
 MAX_CHARS = 8000
 DESCRIBE_WORKERS = 6
@@ -106,6 +106,16 @@ def oracle_text(token, job_id):
     return "\n\n".join(text for text in (to_text(found[0][part]) for part in parts) if text)[:MAX_CHARS]
 
 
+@lru_cache(maxsize=None)
+def eightfold_site(token):
+    return Eightfold(token)
+
+
+def eightfold_text(token, job_id):
+    details = eightfold_site(token).details(job_id)
+    return to_text(details.get("jobDescription") or details.get("job_description"))
+
+
 def workday_texts(token, job_ids):
     rules = load_rules()
     tenant, server, site = [part.strip() for part in token.split("|")]
@@ -113,7 +123,7 @@ def workday_texts(token, job_ids):
     api = workday_api(tenant, server, site)
     session = workday_session(host, site)
     for job_id in job_ids:
-        time.sleep(WORKDAY_DELAY)
+        pause(WORKDAY_DELAY)
         try:
             info = workday_request(session, "GET", api + job_id.split(":", 1)[1]).get("jobPostingInfo") or {}
             yield job_id, (to_text(info.get("jobDescription")), workday_country(rules, info))
@@ -135,7 +145,8 @@ def company_texts(ats, token, job_ids):
         for job_id in job_ids:
             yield job_id, texts.get(job_id) or ValueError("not on the board anymore")
         return
-    fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text}.get(ats)
+    fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text,
+             "eightfold": eightfold_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")
@@ -147,10 +158,17 @@ def company_texts(ats, token, job_ids):
 
 
 def fetch_texts(ats, token, job_ids):
-    try:
-        return list(company_texts(ats, token, job_ids)), None
-    except Exception as e:
-        return [], type(e).__name__
+    with runs.step("read descriptions", f"{ats}: {token}") as step:
+        try:
+            texts = list(company_texts(ats, token, job_ids))
+        except Exception as e:
+            step.fail(e)
+            return [], type(e).__name__
+        missed = {job_id: why(text) for job_id, text in texts if isinstance(text, Exception)}
+        step.note(system=ats, jobs=len(job_ids), missed=len(missed))
+        if missed:
+            step.note(why_missed=missed)
+        return texts, None
 
 
 def describe():
@@ -226,6 +244,7 @@ def describe():
     print(f"Done: {saved} saved" + (f", {len(left)} failed (the next run tries them again)" if left else ""))
     if abroad:
         print(f"{abroad} of them are outside the US, so they are left out")
+    runs.note(needed_text=len(todo), text_saved=saved, text_failed=len(left), outside_us=abroad)
     counts = Counter(reasons.get(job["job_id"], "not returned") for job in left)
     if counts:
         print("Why they failed: " + ", ".join(f"{k} {v}" for k, v in counts.most_common()))

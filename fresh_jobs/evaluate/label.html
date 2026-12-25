@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label jobs</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f5f8; color: #1d2433; font: 16px/1.6 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 24px 200px; }
+  .top { color: #5a6478; font-size: 14px; }
+  .bar { height: 6px; margin: 8px 0 20px; border-radius: 3px; background: #dde1ea; overflow: hidden; }
+  .bar div { height: 100%; background: #3f5bd9; }
+  .last { min-height: 24px; margin-bottom: 16px; color: #5a6478; font-size: 14px; }
+  .last.differs { color: #a3400f; }
+  h1 { margin: 0; font-size: 26px; line-height: 1.25; }
+  .where { margin: 4px 0 20px; color: #5a6478; }
+  a { color: #3f5bd9; }
+  #description { padding: 24px; border-radius: 8px; background: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
+  mark { padding: 0 2px; border-radius: 3px; background: #ffe9a8; color: inherit; }
+  footer { position: fixed; inset: auto 0 0; border-top: 1px solid #dde1ea; background: #fff; }
+  footer > div { max-width: 820px; margin: 0 auto; padding: 10px 24px; }
+  .question { margin-bottom: 8px; font-size: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { padding: 4px 10px; border: 1px solid #c5ccda; border-radius: 6px; background: #fff; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+  button:hover { background: #eef1f8; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #3f5bd9; outline-offset: 2px; }
+  button.keep { border-color: #1b7a48; background: #1b7a48; color: #fff; }
+  button.keep:hover { background: #15633a; }
+  button.chosen { box-shadow: 0 0 0 3px #aebcf5; }
+  input { flex: 1; min-width: 180px; padding: 4px 10px; border: 1px solid #c5ccda; border-radius: 6px; font: inherit; font-size: 14px; }
+  .row + .row { margin-top: 8px; }
+  .label { font-size: 14px; color: #5a6478; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top" id="count"></div>
+  <div class="bar"><div id="progress"></div></div>
+  <div class="last" id="last" aria-live="polite"></div>
+  <h1 id="title"></h1>
+  <div class="where" id="where"></div>
+  <div id="description"></div>
+</main>
+<footer><div>
+  <div class="question">Going by the posting, should this be on your list? Ignore the city and how much you like the company.</div>
+  <div class="row">
+    <span class="row" id="keepers"></span>
+    <button id="back">← Back</button>
+    <button id="next">Next →</button>
+    <input id="note" placeholder="Optional note (type it before you pick)" aria-label="Note">
+  </div>
+  <div class="row" id="drops"></div>
+</div></footer>
+<script>
+const DROPS = ["Too many years", "Test or QA work", "Not software work", "Needs master's or PhD", "Needs clearance now", "Pay too high", "Internship", "Other"];
+const IMPORTANT = /(\b\d+\s*\+?\s*(?:(?:-|–|to)\s*\d+\s*\+?\s*)?years?\b|\b(?:one|two|three|four|five|six|seven|eight|ten)\s*(?:\(\d+\)\s*)?\+?\s*years?\b|\bclearance\b|\bsecret\b|\bmaster'?s\b|\bph\.?d\b|\bintern(?:ship)?\b|\$\s?\d[\d,.]*\s?k?)/gi;
+const el = id => document.getElementById(id);
+let jobs = [], at = 0, saving = false;
+
+function makeButton(row, text, label, reason, key) {
+  const button = document.createElement("button");
+  button.textContent = `${text} (${key})`;
+  button.dataset.label = label;
+  button.dataset.reason = reason;
+  button.dataset.key = key;
+  button.onclick = () => choose(label, reason);
+  if (label === "keep") button.className = "keep";
+  row.append(button);
+}
+
+makeButton(el("keepers"), "Keep", "keep", "", "K");
+makeButton(el("keepers"), "Not sure", "unsure", "", "U");
+el("drops").innerHTML = '<span class="label">Drop:</span>';
+DROPS.forEach((reason, i) => makeButton(el("drops"), reason, "drop", reason, String(i + 1)));
+
+function show() {
+  const job = jobs[at];
+  const done = jobs.filter(j => j.label).length;
+  el("count").textContent = `Job ${at + 1} of ${jobs.length}, ${done} labeled`;
+  el("progress").style.width = `${100 * done / jobs.length}%`;
+  el("title").textContent = job.title;
+  el("where").textContent = `${job.company} · ${job.location || "no location"} · `;
+  const link = document.createElement("a");
+  link.href = job.url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "open the posting";
+  el("where").append(link);
+  el("description").replaceChildren(...job.description.split(IMPORTANT).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const mark = document.createElement("mark");
+    mark.textContent = part;
+    return mark;
+  }));
+  el("note").value = job.note || "";
+  document.querySelectorAll("button[data-label]").forEach(button =>
+    button.classList.toggle("chosen", button.dataset.label === job.label && button.dataset.reason === (job.reason || "")));
+  el("back").disabled = at === 0;
+  el("next").disabled = at === jobs.length - 1;
+  scrollTo(0, 0);
+}
+
+function tell(job) {
+  const mine = job.label === "unsure" ? "not sure" : job.label;
+  const differs = job.label !== "unsure" && job.label !== job.ai_verdict;
+  el("last").className = differs ? "last differs" : "last";
+  el("last").textContent = `Last one (${job.company}): you said ${mine}, the AI said ${job.ai_verdict} (${job.ai_reason}).`;
+}
+
+async function choose(label, reason) {
+  if (saving) return;
+  saving = true;
+  const job = jobs[at];
+  const answer = { position: job.position, label, reason, note: el("note").value.trim() };
+  try {
+    const reply = await fetch("/label", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer) });
+    if (!reply.ok) throw new Error(reply.status);
+    Object.assign(job, answer, await reply.json());
+    tell(job);
+    const left = jobs.findIndex((j, i) => i > at && !j.label);
+    const next = left >= 0 ? left : jobs.findIndex(j => !j.label);
+    if (next >= 0) at = next;
+    else el("last").textContent += " All done, thank you! You can close this page.";
+    show();
+  } catch {
+    el("last").className = "last differs";
+    el("last").textContent = "That answer was NOT saved. Check that the terminal is still running, then pick again.";
+    scrollTo(0, 0);
+  }
+  saving = false;
+}
+
+el("back").onclick = () => { if (at > 0) { at--; show(); } };
+el("next").onclick = () => { if (at < jobs.length - 1) { at++; show(); } };
+document.onkeydown = event => {
+  if (event.target === el("note") || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  const button = document.querySelector(`button[data-key="${event.key.toUpperCase()}"]`);
+  if (button) button.click();
+  if (event.key === "ArrowLeft") el("back").click();
+  if (event.key === "ArrowRight") el("next").click();
+};
+
+fetch("/jobs").then(reply => reply.json()).then(rows => {
+  jobs = rows;
+  at = Math.max(0, jobs.findIndex(j => !j.label));
+  if (jobs.length) show();
+  else el("title").textContent = "No jobs to label. Run the judge first.";
+});
+</script>
+</body>
+</html>

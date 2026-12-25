@@ -1,9 +1,11 @@
 import re
 import sys
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from fresh_jobs.find.boards import load_watchlist
 from fresh_jobs.choose.filters import classify, load_rules
+from shared import runs
 
 DEFAULT_SINCE = "7d"
 
@@ -63,6 +65,10 @@ def checked_jobs(db):
             job["check"] = {"verdict": "drop", "reason": f"older than {since_text()}", "area": "", "rank": 99, "early": False}
         else:
             job["check"] = classify(rules, job)
+    old = sum(1 for job in jobs if job["check"]["reason"] == f"older than {since_text()}")
+    verdicts = Counter(job["check"]["verdict"] for job in jobs)
+    runs.note(open_jobs=len(jobs), too_old=old, dropped_by_rules=verdicts["drop"] - old,
+              flagged_for_ai=verdicts["flag"], kept_by_rules=verdicts["keep"])
     return jobs
 
 
