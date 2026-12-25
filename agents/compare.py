@@ -9,7 +9,7 @@ from agents.loop import MODELS
 from fresh_jobs.store import DB_PATH, connect
 from shared import runs
 
-TABLES = ["companies", "vc_companies", "agent_searches", "agent_finds", "agent_boards"]
+TABLES = ["companies", "vc_companies", "agent_searches", "agent_finds", "agent_pages", "agent_results", "agent_jobs"]
 
 
 def copy_tables(real):
@@ -37,15 +37,14 @@ def save_finds(real, copy, old):
 
 
 def show(results):
-    print(f"\n{'model':8}{'new boards':>12}{'only it found':>15}{'jobs that could fit':>21}{'searches':>10}{'cost':>8}{'per board':>11}{'minutes':>9}")
+    print(f"\n{'model':8}{'jobs kept':>11}{'new boards':>12}{'only it found':>15}{'searches':>10}{'cost':>8}{'per kept job':>14}{'minutes':>9}")
     for model, (found, minutes) in results.items():
         mine = {board["board"] for board in found.saved}
         others = {board["board"] for other, (each, _) in results.items() if other != model for board in each.saved}
         cost = found.agent.cost
-        per_board = f"${cost / len(mine):.3f}" if mine else "-"
-        print(f"{model:8}{len(mine):>12}{len(mine - others):>15}{sum(board['jobs'] for board in found.saved):>21}{found.used:>10}"
-              f"{f'${cost:.2f}':>8}{per_board:>11}{minutes:>9.1f}")
-        runs.note(**{f"{model}_boards": len(mine), f"{model}_only": len(mine - others), f"{model}_cost": round(cost, 4)})
+        per_job = f"${cost / found.kept:.2f}" if found.kept else "-"
+        print(f"{model:8}{found.kept:>11}{len(mine):>12}{len(mine - others):>15}{found.used:>10}{f'${cost:.2f}':>8}{per_job:>14}{minutes:>9.1f}")
+        runs.note(**{f"{model}_kept": found.kept, f"{model}_boards": len(mine), f"{model}_only": len(mine - others), f"{model}_cost": round(cost, 4)})
     print(f"Total cost: ${sum(found.agent.cost for found, _ in results.values()):.2f}")
 
 
@@ -57,7 +56,7 @@ def main():
     options = options.parse_args()
     real = connect()
     make_tables(real)
-    old = {table: real.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("agent_searches", "agent_boards")}
+    old = {table: real.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("agent_searches", "agent_results")}
     copies = {model: copy_tables(real) for model in options.models}
     results = {}
     with runs.run("agents", "compare models", [options.goal, f"--searches {options.searches}"]):
