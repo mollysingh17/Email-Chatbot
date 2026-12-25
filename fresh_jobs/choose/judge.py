@@ -66,6 +66,8 @@ clearance_quote: copy, word for word and in full, the one line that says whether
 internship: true if this is an internship or co-op, false otherwise.
 
 work: the main kind of work, judged from the day-to-day duties, not the title.
+- First decide whether building software is a main part of the job: designing, writing, or changing code, models, data pipelines, or infrastructure automation. If the duties never mention any of these, do not pick backend_fullstack, general_software, embedded, ai_ml, data_infra, forward_deployed, or quant_dev. Words like "automation", "systems", "controls", "technical solutions", or "application design" do not mean software by themselves.
+- If the posting has almost no duties but the title is a software job, such as software engineer or developer, treat it as building software.
 - backend_fullstack: backend, full stack, APIs, web or cloud applications.
 - general_software: general software development where the posting doesn't say more (design, code, test, integrate software).
 - embedded: embedded, real-time, avionics, firmware, device or defense system software development. Diagnostic, driver, firmware, or other low-level system software that the job designs and writes is embedded, even when it is used for bring-up, manufacturing, or failure analysis. Software for test stations, test equipment, or instrument control is test, not embedded.
@@ -77,9 +79,10 @@ work: the main kind of work, judged from the day-to-day duties, not the title.
 - systems_analysis: systems engineering in the requirements sense: requirements, trade studies, interface specifications, mission or performance analysis, trajectory design, and system-level design where little of the job is writing code. Work on computer systems (servers, GPU clusters, datacenters, distributed systems) is not systems_analysis.
 - When the main output is production software, flight software, or software tools, it is software even on an analysis or GNC team: building analysis tools and pipelines, or implementing tracking, state estimation, guidance, or simulation algorithms as C++ or Python code counts as general_software.
 - When code is mainly a tool for design and analysis, it is systems_analysis: control, dynamics, trajectory, or GNC design and analysis done mainly in MATLAB or Simulink, or a role whose required qualifications ask for control systems, orbital mechanics, or classical dynamics experience.
-- hardware: hardware, RF, electrical, mechanical, lab work.
+- hardware: hardware, RF, electrical, mechanical, lab work. Also controls and industrial automation engineering for plants, factories, power, or water: control panels, PLC, DCS, SCADA, or HMI setup, commissioning, and site or factory acceptance tests, even when it includes configuring or programming that equipment.
+- cybersecurity: security itself is the main subject of the job. This covers security engineering, detection and response, threat hunting, penetration testing, vulnerability or malware analysis, security operations, and writing software or tools meant for cyber defense or cyber offense. It does not cover normal software work that touches security: login, identity, access, privacy, or fraud features of a product, writing secure code, or needing a security clearance. Those jobs keep their own kind of work.
 - frontend_mobile: mostly frontend UI or mobile apps.
-- it_or_support: IT, networks, system administration, help desk, support, configuration management, and datacenter, facility, or hardware fleet operations with on-call incident response, even when it includes scripting or automation.
+- it_or_support: IT, networks, system administration, help desk, support, configuration management, and datacenter, facility, or hardware fleet operations with on-call incident response, even when it includes scripting or automation. Also jobs that are mostly resolving trouble tickets, production support, or installing and configuring existing applications, even when the title says software engineer and some coding is listed. A software job that builds new features and also fixes bugs or shares on-call duty is not it_or_support.
 - business: business or data analysis, reporting, consulting, sales, marketing, communications, project or program work, and compliance, audit, or governance programs.
 - When the required experience is in a non-software field (marketing, communications, sales, compliance, audit, or governance), it is business, even when the job builds automations, agents, or integrations for that team.
 """
@@ -100,7 +103,7 @@ FACTS = {
     "work": {
         "type": "string",
         "enum": ["backend_fullstack", "general_software", "embedded", "ai_ml", "data_infra", "forward_deployed",
-                 "quant_dev", "test", "systems_analysis", "hardware", "frontend_mobile", "it_or_support", "business"],
+                 "quant_dev", "test", "systems_analysis", "hardware", "cybersecurity", "frontend_mobile", "it_or_support", "business"],
     },
 }
 DEV_FACTS = {
