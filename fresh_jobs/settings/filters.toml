@@ -26,6 +26,7 @@ drop_job = [
   '\battorney\b', '\bparalegal\b', '\baccountant\b', 'pre-?sales', '\bsourcer\b',
   '\bmachinist', '\bassembler', '\bwelder', '\bmechanic\b', '\binspector\b', '\bcustodian',
   '\bambassador\b', '\bteller\b', '\bcashier', '\boperator\b', '\bpainter\b',
+  '^(?!.*\b(swe|sde|software|engineer|engineering|developer|programmer|architect|scientist|analyst|data|ai|ml|product)\b).*\b(barista|shift supervisor)\b',
 ]
 drop_function = [
   '\bsales\b', 'business development', 'talent acquisition', '(?<!emerging )\btalent\b', '\blegal\b',
