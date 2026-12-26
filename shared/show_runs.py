@@ -1,3 +1,4 @@
+import difflib
 import json
 import sys
 from collections import Counter, defaultdict
@@ -129,6 +130,7 @@ def show_run(db, run_id):
             ended = (datetime.fromisoformat(step["started_at"]) - begun).total_seconds() + step["seconds"]
             extra = [f"{number(step['counts'][key])} {words(key)}" for key in ("jobs", "requests", "job_pages", "retries") if step["counts"].get(key)]
             print(f"  {clock(step['seconds']):>14}  {step['item']}  (done {clock(ended)} in" + "".join(f", {text}" for text in extra) + ")")
+    show_missed(steps)
     failed = [step for step in items if step["status"] in ("failed", "running")]
     if failed:
         print("\nFailed or never finished")
@@ -138,6 +140,19 @@ def show_run(db, run_id):
         for reason, names in sorted(reasons.items(), key=lambda pair: -len(pair[1])):
             print(f"  {reason}")
             print("".join(f"    {name}\n" for name in names[:SHOWN]) + (f"    and {len(names) - SHOWN} more\n" if len(names) > SHOWN else ""), end="")
+
+
+def show_missed(steps):
+    reasons = defaultdict(list)
+    for step in steps:
+        for job, reason in step["counts"].get("why_missed", {}).items():
+            reasons[reason].append(job)
+    if reasons:
+        print("\nJobs it could not read")
+    for reason, jobs in sorted(reasons.items(), key=lambda pair: -len(pair[1])):
+        print(f"  {reason}: {len(jobs)}")
+        for job in jobs[:SHOWN]:
+            print(f"    {job}")
 
 
 def show_systems(steps):
@@ -190,6 +205,62 @@ def compare(db, first, second):
             print(f"  {clock(steps[0][item]['seconds']):>14} -> {clock(steps[1][item]['seconds']):>14}  {item}")
 
 
+def show_facts(facts):
+    parts = []
+    for name, value in json.loads(facts or "{}").items():
+        if value not in ("", None, False):
+            text = str(value).replace("_", " ")
+            parts.append(f"{words(name)}: {text if len(text) <= 80 else text[:80] + '...'}")
+    if parts:
+        print(f"        the AI read: {', '.join(parts)}")
+
+
+def show_job(db, search):
+    match = " AND ".join("name LIKE ?" for _ in search)
+    jobs = db.execute(f"SELECT item, MAX(name) AS name, MAX(made_at) AS latest FROM answers WHERE {match} GROUP BY item ORDER BY latest DESC",
+                      [f"%{word}%" for word in search]).fetchall()
+    if not jobs:
+        sys.exit("No saved answers for that job")
+    for job in jobs[:SHOWN]:
+        print(f"\n{job['name']}  ({job['item']})")
+        events = [dict(row) for row in db.execute("SELECT * FROM answers WHERE item = ?", (job["item"],))]
+        events += [{**dict(row), "made_at": row["started_at"], "verdict": None} for row in
+                   db.execute("SELECT * FROM steps WHERE item = ? AND kind = 'ai' AND status = 'failed'", (job["item"],))]
+        for event in sorted(events, key=lambda event: event["made_at"] or ""):
+            when = f"{local(event['made_at']):%Y-%m-%d %H:%M}" if event["made_at"] else "date unknown"
+            source = f"run {event['run_id']}" if event["run_id"] else "before history was kept"
+            if event["verdict"] is None:
+                print(f"    {when}  FAILED  {event['error']}  ({source})")
+                continue
+            prompt = db.execute("SELECT prompt_version FROM steps WHERE run_id = ? AND kind = 'ai' AND prompt_version IS NOT NULL LIMIT 1",
+                                (event["run_id"],)).fetchone()
+            by = "by a rule" if event["model"] == "rule" else event["model"] or "model unknown"
+            if prompt and event["model"] != "rule":
+                by += f", prompt {prompt[0]}"
+            print(f"    {when}  {event['verdict'].upper():5} {event['reason'] or ''}  ({event['stage']}, {source}, {by})")
+            show_facts(event["facts"])
+    if len(jobs) > SHOWN:
+        print(f"\n{len(jobs) - SHOWN} more jobs match. Add words from the title to narrow it down")
+
+
+def get_prompt(db, version):
+    row = db.execute("SELECT * FROM prompts WHERE prompt_version = ?", (version,)).fetchone()
+    if not row:
+        sys.exit(f"The wording of prompt {version} was not saved")
+    return row
+
+
+def show_prompt(db, versions):
+    prompts = [get_prompt(db, version) for version in versions]
+    if len(prompts) == 1:
+        print(f"Prompt {versions[0]}, first used {local(prompts[0]['first_used']):%Y-%m-%d %H:%M}\n\n{prompts[0]['wording']}")
+        return
+    print(f"What changed from prompt {versions[0]} to {versions[1]} (- is old, + is new)\n")
+    for line in difflib.ndiff(*[prompt["wording"].splitlines() for prompt in prompts]):
+        if line[0] in "+-":
+            print(line)
+
+
 def main():
     words_given = sys.argv[1:]
     if not DB_PATH.exists():
@@ -201,8 +272,12 @@ def main():
         show_run(db, int(words_given[0]))
     elif len(words_given) == 3 and words_given[0] == "compare" and all(word.isdigit() for word in words_given[1:]):
         compare(db, int(words_given[1]), int(words_given[2]))
+    elif len(words_given) >= 2 and words_given[0] == "job":
+        show_job(db, " ".join(words_given[1:]).split())
+    elif len(words_given) in (2, 3) and words_given[0] == "prompt":
+        show_prompt(db, words_given[1:])
     else:
-        sys.exit("usage: python -m shared.show_runs [RUN] or python -m shared.show_runs compare RUN RUN")
+        sys.exit("usage: python -m shared.show_runs [RUN], or with: compare RUN RUN, job WORDS, prompt CODE, prompt CODE CODE")
 
 
 if __name__ == "__main__":

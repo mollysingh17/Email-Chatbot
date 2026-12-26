@@ -69,6 +69,24 @@ def connect(path=None):
             cost REAL
         );
         CREATE INDEX IF NOT EXISTS steps_by_run ON steps (run_id);
+        CREATE TABLE IF NOT EXISTS answers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER,
+            made_at TEXT,
+            stage TEXT,
+            item TEXT,
+            name TEXT,
+            verdict TEXT,
+            reason TEXT,
+            facts TEXT,
+            model TEXT
+        );
+        CREATE INDEX IF NOT EXISTS answers_by_item ON answers (item, stage);
+        CREATE TABLE IF NOT EXISTS prompts (
+            prompt_version TEXT PRIMARY KEY,
+            first_used TEXT,
+            wording TEXT
+        );
     """)
     return db
 
@@ -238,9 +256,36 @@ def count(**values):
         here().count(**values)
 
 
-def ask(client, name, item, read, **params):
+def save_prompt(prompt_version, wording):
+    if _run:
+        _run.write("INSERT OR IGNORE INTO prompts (prompt_version, first_used, wording) VALUES (?, ?, ?)", [prompt_version, now(), wording])
+
+
+def save_answer(stage, item, name, verdict, reason, facts, model):
+    if _run:
+        _run.write("INSERT INTO answers (run_id, made_at, stage, item, name, verdict, reason, facts, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   [_run.id, now(), stage, item, name, verdict, reason, facts, model])
+
+
+def save_old_answers(rows):
+    if not _run or _run.db is None:
+        return
+    with _lock:
+        try:
+            _run.db.executemany("""INSERT INTO answers (made_at, stage, item, name, verdict, reason, facts, model)
+                                   SELECT ?, ?, ?, ?, ?, ?, ?, ?
+                                   WHERE NOT EXISTS (SELECT 1 FROM answers WHERE item = ? AND stage = ?)""",
+                                ((*row, row[2], row[1]) for row in rows))
+            _run.db.commit()
+        except sqlite3.Error as error:
+            print(f"  (tracking could not save the old answers: {explain(error)})", flush=True)
+
+
+def ask(client, name, item, read, wording=None, **params):
     with step(name, item, kind="ai") as current:
         raw = client.messages.with_raw_response.create(**params)
         message = raw.parse()
         current.answer(message, params, raw.retries_taken)
+        if wording:
+            save_prompt(current.extra["prompt_version"], wording)
         return read(message), message.usage

@@ -31,61 +31,9 @@ OUTPUT_FILE = DATA / "judged.txt"
 BACKGROUND_FILE = SETTINGS / "background.txt"
 BACKGROUND = BACKGROUND_FILE.read_text(encoding="utf-8").strip() if BACKGROUND_FILE.exists() else ""
 
-INSTRUCTIONS = PROFILE + (f"\n\nHer background:\n{BACKGROUND}" if BACKGROUND else "") + """
-
-You get one job posting: company, title, and the description. Company blurbs, pay, benefits, legal text, and preferred or nice-to-have sections have already been removed. Fill in the facts below from what the description actually says, not from the title alone.
-
-Where requirements live: postings put requirements under many different headings, for example "Requirements", "Qualifications", "Basic Qualifications", "What you'll need", "What we're looking for", "About you", "Who you are", "You might thrive in this role if you", "You may be a good fit if". Treat every one of these as required. Only lines or sections clearly marked optional are optional: "preferred", "nice to have", "bonus", "a plus", "we'd love", "extra credit".
-
-min_years: the fewest years of work experience the posting requires from someone with only a bachelor's degree.
-- Read every required section, including ones with friendly headings like "You might thrive in this role if you".
-- A range means its lower end: "2-4 years" is 2, "1 to 3 years" is 1.
-- "Bachelor's and N years" means N. "Bachelor's, or N years of experience in place of a degree" means 0 for that line only, because the degree alone is enough. Other required lines that ask for years still count.
-- "Bachelor's and 3 years, or master's and 1 year" means 3, the bachelor's path.
-- Years asked for one skill or tool ("3+ years of Python") count too. If required lines give different numbers, use the biggest.
-- "0-2 years", "new grad", "recent graduate", or no number at all means 0.
-- Ignore numbers in optional sections and in sentences about the company or the team.
-
-level: the lowest level this posting will hire at.
-- entry: new grad, junior, associate, level I or II, early career, or 0 to 2 years of experience.
-- experienced: the posting explicitly expects someone past early career. Only these count: the role itself is called senior, staff, principal, or lead; mentoring or leading other engineers is part of the job; setting the technical direction of a team; a founding or early hire; a "proven", "strong", or "extensive" track record; deep or expert knowledge of a field; a research record or publications.
-- These do NOT make a role experienced: a record of strong work that can be shown through academic work, research projects, or internships (that wording invites students and new grads), owning features or a system, taking part in or leading code reviews, "experience with X" or "experience building X in production", general problem-solving skills, and template lines a company puts on every posting (for example "we need an experienced engineer like you").
-- Title words like new grad, junior, associate, entry, early career, graduate, I, or II are strong signs of entry, and they win over general praise in the text.
-- "Proven" or "strong" only counts when it describes a track record of results, for example "proven track record of shipping large systems" or "strong experience leading projects". Phrases about attitude or learning, such as "proven ability to learn" or "strong desire to grow", do not count.
-- Marketing words in the body ("talented", "world-class", "rockstar") and a stray "Sr." in a company blurb are not level signs.
-- When one posting covers several levels ("Associate or Experienced", "Level 2 or 3", "Engineer I/II"), answer for the lowest one.
-- When stated years and the wording disagree, trust the years.
-
-degree: the lowest degree the posting requires.
-- bachelors_or_less: a bachelor's degree, any degree, or no degree mentioned. Also when a master's or PhD is only preferred, or is one option next to a bachelor's path.
-- masters: a master's degree is required and no bachelor's-only path is offered.
-- phd: a PhD is required and no bachelor's or master's path is offered.
-
-clearance_quote: copy, word for word and in full, the one line that says whether the candidate must already hold a security clearance or can get one after being hired. This is usually a line in the requirements list, or a status field like "Security Clearance Status". Do not pick a field that only names the clearance type or level (for example "Clearance Type: Secret") when another line says whether it is needed already. Skip lines under optional sections. Use "" if no clearance is mentioned.
-
-internship: true if this is an internship or co-op, false otherwise.
-
-work: the main kind of work, judged from the day-to-day duties, not the title.
-- First decide whether building software is a main part of the job: designing, writing, or changing code, models, data pipelines, or infrastructure automation. If the duties never mention any of these, do not pick backend_fullstack, general_software, embedded, ai_ml, data_infra, forward_deployed, or quant_dev. Words like "automation", "systems", "controls", "technical solutions", or "application design" do not mean software by themselves.
-- If the posting has almost no duties but the title is a software job, such as software engineer or developer, treat it as building software.
-- backend_fullstack: backend, full stack, APIs, web or cloud applications.
-- general_software: general software development where the posting doesn't say more (design, code, test, integrate software).
-- embedded: embedded, real-time, avionics, firmware, device or defense system software development. Diagnostic, driver, firmware, or other low-level system software that the job designs and writes is embedded, even when it is used for bring-up, manufacturing, or failure analysis. Software for test stations, test equipment, or instrument control is test, not embedded.
-- ai_ml: AI or ML engineering, applied AI, agents, data science that builds models.
-- data_infra: data engineering, data pipelines, platform or infrastructure engineering, DevOps, SRE. Also computer systems work: GPU or compute cluster architecture, bring-up, and performance, and distributed systems, when the job also builds tools, automation, or software for them.
-- forward_deployed: forward deployed or customer-embedded software engineering.
-- quant_dev: quant developer or trading systems software.
-- test: testing, validation, QA, or software whose main job is testing other products, such as test equipment or test automation. Software that runs a manufacturing or production line (data collection, calibration, monitoring, hardware control) is software, not test.
-- systems_analysis: systems engineering in the requirements sense: requirements, trade studies, interface specifications, mission or performance analysis, trajectory design, and system-level design where little of the job is writing code. Work on computer systems (servers, GPU clusters, datacenters, distributed systems) is not systems_analysis.
-- When the main output is production software, flight software, or software tools, it is software even on an analysis or GNC team: building analysis tools and pipelines, or implementing tracking, state estimation, guidance, or simulation algorithms as C++ or Python code counts as general_software.
-- When code is mainly a tool for design and analysis, it is systems_analysis: control, dynamics, trajectory, or GNC design and analysis done mainly in MATLAB or Simulink, or a role whose required qualifications ask for control systems, orbital mechanics, or classical dynamics experience.
-- hardware: hardware, RF, electrical, mechanical, lab work. Also controls and industrial automation engineering for plants, factories, power, or water: control panels, PLC, DCS, SCADA, or HMI setup, commissioning, and site or factory acceptance tests, even when it includes configuring or programming that equipment.
-- cybersecurity: security itself is the main subject of the job. This covers security engineering, detection and response, threat hunting, penetration testing, vulnerability or malware analysis, security operations, and writing software or tools meant for cyber defense or cyber offense. It does not cover normal software work that touches security: login, identity, access, privacy, or fraud features of a product, writing secure code, or needing a security clearance. Those jobs keep their own kind of work.
-- frontend_mobile: mostly frontend UI or mobile apps.
-- it_or_support: IT, networks, system administration, help desk, support, configuration management, and datacenter, facility, or hardware fleet operations with on-call incident response, even when it includes scripting or automation. Also jobs that are mostly resolving trouble tickets, production support, or installing and configuring existing applications, even when the title says software engineer and some coding is listed. A software job that builds new features and also fixes bugs or shares on-call duty is not it_or_support.
-- business: business or data analysis, reporting, consulting, sales, marketing, communications, project or program work, and compliance, audit, or governance programs.
-- When the required experience is in a non-software field (marketing, communications, sales, compliance, audit, or governance), it is business, even when the job builds automations, agents, or integrations for that team.
-"""
+INSTRUCTIONS_FILE = SETTINGS / "judge_instructions.md"
+INSTRUCTIONS = (PROFILE + (f"\n\nHer background:\n{BACKGROUND}" if BACKGROUND else "")
+                + "\n\n" + INSTRUCTIONS_FILE.read_text(encoding="utf-8"))
 
 DEV_INSTRUCTIONS = """
 years_quote: copy, word for word, the line that gives min_years. Use "" if no years are stated.
@@ -119,6 +67,28 @@ SCHEMA = {
     "additionalProperties": False,
 }
 SYSTEM = INSTRUCTIONS + DEV_INSTRUCTIONS if DEV else INSTRUCTIONS
+WORDING = SYSTEM.replace(BACKGROUND, "(background left out)") if BACKGROUND else SYSTEM
+
+FIT_FILE = SETTINGS / "fit_instructions.md"
+ABOUT_FILE = SETTINGS.parent.parent / "agents" / "about_me.txt"
+ABOUT = ABOUT_FILE.read_text(encoding="utf-8").strip() if ABOUT_FILE.exists() else ""
+FIT_WORDING = PROFILE + "\n\nHer background:\n(background left out)\n\n" + FIT_FILE.read_text(encoding="utf-8")
+FIT_SYSTEM = FIT_WORDING.replace("(background left out)", ABOUT)
+FIT_FACTS = {
+    "main_work": {"type": "string"},
+    "must_haves": {"type": "array", "items": {"type": "string"}},
+    "missing_skill": {"type": "string"},
+    "stretch_quote": {"type": "string"},
+    "hiring_level": {"type": "string", "enum": ["normal", "mid", "founding", "research"]},
+    "match": {"type": "string", "enum": ["close", "partly", "far"]},
+}
+HIRING_LEVELS = {"mid": "mid-level", "founding": "a founding engineer", "research": "an experienced researcher"}
+FIT_SCHEMA = {
+    "type": "object",
+    "properties": FIT_FACTS,
+    "required": list(FIT_FACTS),
+    "additionalProperties": False,
+}
 
 BOILERPLATE = re.compile(
     r"^(?!.*description\s*:?$)(about (?!(the |this )?(role|team|job|position|you|opportunity|work)\b)[\w&.,' -]{2,40}"
@@ -240,7 +210,7 @@ def read_facts(message):
 
 
 def ask_claude(job, effort=EFFORT):
-    return runs.ask(client(), "judge job", f"{job['ats']}: {job['job_id']}", read_facts, **request_params(job, effort))
+    return runs.ask(client(), "judge job", f"{job['ats']}: {job['job_id']}", read_facts, wording=WORDING, **request_params(job, effort))
 
 
 INTERN_WORD = re.compile(r"\bintern|\bco-?op\b|summer", re.I)
@@ -257,6 +227,26 @@ def contradicts_title(title, reason):
     return False
 
 
+def fit_params(job):
+    params = request_params(job, "low")
+    params["system"] = [{"type": "text", "text": FIT_SYSTEM, "cache_control": {"type": "ephemeral"}}]
+    params["output_config"] = {"effort": "low", "format": {"type": "json_schema", "schema": FIT_SCHEMA}}
+    return params
+
+
+def needs_fit(facts, description):
+    if not ABOUT:
+        return False
+    years = max(facts["min_years"], stated_years(description))
+    if years != MAX_YEARS and not (years == 0 and facts["level"] == "experienced"):
+        return False
+    return decide({**facts, "level": "entry"}, description)[0] == "keep"
+
+
+def ask_fit(job):
+    return runs.ask(client(), "judge fit", f"{job['ats']}: {job['job_id']}", read_facts, wording=FIT_WORDING, **fit_params(job))
+
+
 def needs_second_look(facts, job):
     verdict, reason = decide(facts, job["description"])
     if verdict != "drop" or not reason.startswith(SOFT_DROPS):
@@ -266,12 +256,16 @@ def needs_second_look(facts, job):
 
 def judge_job(job):
     facts, usage = ask_claude(job)
-    first_reason = needs_second_look(facts, job)
-    if not first_reason:
-        return facts, [usage]
-    second, second_usage = ask_claude(job, "medium")
-    second["first_reason"] = first_reason
-    return second, [usage, second_usage]
+    usages = [usage]
+    first_reason = None if needs_fit(facts, job["description"]) else needs_second_look(facts, job)
+    if first_reason:
+        facts, usage = ask_claude(job, "medium")
+        facts["first_reason"] = first_reason
+        usages.append(usage)
+    if needs_fit(facts, job["description"]):
+        facts["fit"], usage = ask_fit(job)
+        usages.append(usage)
+    return facts, usages
 
 
 NUMBER_WORDS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
@@ -362,7 +356,8 @@ def decide(facts, description):
         return "drop", f"needs {facts['min_years']} years"
     if facts.get("degree", "bachelors_or_less") != "bachelors_or_less":
         return "drop", "needs a master's or PhD"
-    if facts.get("level") == "experienced":
+    fit = facts.get("fit")
+    if facts.get("level") == "experienced" and not fit:
         years = max(facts["min_years"], stated_years(description))
         if years == 0:
             return "drop", "experienced role, no years given"
@@ -372,6 +367,14 @@ def decide(facts, description):
         return "drop", "needs an active clearance already"
     if facts["work"] not in GOOD_WORK:
         return "drop", f"mostly {facts['work'].replace('_', ' ')} work"
+    if fit and fit["missing_skill"].strip():
+        return "drop", "needs a skill you don't have"
+    if fit and fit["hiring_level"] != "normal":
+        return "drop", f"meant for {HIRING_LEVELS[fit['hiring_level']]}"
+    if fit and fit["match"] == "far":
+        return "drop", "not close to your work"
+    if fit and fit["stretch_quote"].strip():
+        return "keep", "reach"
     return "keep", "passes"
 
 
@@ -473,6 +476,9 @@ def write_report(db, only=None):
                 f.write(f"{'':9}years: \"{facts['years_quote'][:140]}\"\n")
             if facts.get("level_quote"):
                 f.write(f"{'':9}level: \"{facts['level_quote'][:140]}\"\n")
+            if facts.get("fit"):
+                fit = facts["fit"]
+                f.write(f"{'':9}fit: {fit['match']}, missing: \"{fit['missing_skill']}\", reach: \"{fit['stretch_quote'][:140]}\"\n")
             if facts.get("first_reason"):
                 f.write(f"{'':9}second look: first answer was \"{facts['first_reason']}\"\n")
             line = clearance_line(facts, job["description"])
@@ -527,6 +533,8 @@ def judge():
     groups = group_copies(todo)
     print(f"{len(todo)} jobs to judge ({len(groups)} unique postings, copies share one answer) with {MODEL}, effort {EFFORT}"
           + (" (dev mode: quotes and reasons)" if DEV else ""))
+    if not ABOUT:
+        print(f"Can't find {ABOUT_FILE}, so the second question about 2-year jobs is off")
     if not todo:
         print(f"Wrote {write_report(db, sample_ids)} judged jobs to {OUTPUT_FILE.name}")
         return

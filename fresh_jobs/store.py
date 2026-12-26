@@ -3,6 +3,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from shared import runs
+
 SETTINGS = Path(__file__).parent / "settings"
 DATA = Path(__file__).parent / "data"
 DB_PATH = DATA / "jobs.db"
@@ -107,7 +109,23 @@ def save_error(db, company, error, seen_at):
     db.commit()
 
 
+_old_answers_saved = False
+
+
+def save_history(db, stage, job, verdict, reason, facts, model):
+    global _old_answers_saved
+    if not _old_answers_saved:
+        _old_answers_saved = True
+        for name, start in (("title", "ai"), ("description", "desc")):
+            facts_column = "desc_facts" if start == "desc" else "NULL"
+            runs.save_old_answers(tuple(row) for row in db.execute(
+                f"""SELECT {start}_at, '{name}', ats || ': ' || job_id, company || ': ' || title,
+                    {start}_verdict, {start}_reason, {facts_column}, {start}_model FROM jobs WHERE {start}_verdict IS NOT NULL"""))
+    runs.save_answer(stage, f"{job['ats']}: {job['job_id']}", f"{job['company']}: {job['title']}", verdict, reason, facts, model)
+
+
 def save_verdict(db, job, verdict, reason, model):
+    save_history(db, "title", job, verdict, reason, None, model)
     db.execute(
         "UPDATE jobs SET ai_verdict = ?, ai_reason = ?, ai_model = ?, ai_at = ? WHERE ats = ? AND job_id = ?",
         (verdict, reason, model, now(), job["ats"], job["job_id"]),
@@ -122,6 +140,7 @@ def save_description(db, job, text, country=None):
 
 
 def save_judgment(db, job, verdict, reason, facts, model):
+    save_history(db, "description", job, verdict, reason, facts, model)
     db.execute(
         """UPDATE jobs SET desc_verdict = ?, desc_reason = ?, desc_facts = ?, desc_model = ?, desc_at = ?
            WHERE ats = ? AND job_id = ?""",

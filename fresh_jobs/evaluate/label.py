@@ -1,12 +1,16 @@
+import json
 import random
+import re
 import sqlite3
+import sys
 import webbrowser
+from collections import Counter
 from threading import Timer
 
 from flask import Flask, jsonify, request, send_file
 
 from fresh_jobs.choose.filters import classify, load_rules
-from fresh_jobs.choose.judge import trim
+from fresh_jobs.choose.judge import GOOD_WORK, trim
 from fresh_jobs.store import DATA, DB_PATH, now
 
 LABELS_PATH = DATA / "labels.db"
@@ -16,6 +20,9 @@ RANDOM_KEEPS = 40
 RANDOM_AI_DROPS = 40
 RANDOM_CODE_DROPS = 10
 HELD_BACK = 0.3
+TWO_YEAR_SIZES = {"2-year keep": 24, "2-year drop": 10, "no-years drop": 6}
+SAME_COMPANY = 2
+NOT_ABOUT_YEARS = re.compile(r"cyber|security|controls", re.I)
 HARD_JOBS = [
     ("Honeywell%", "Software Engineer I"),
     ("Berkshire%", "Software Engineer 1/2/3%"),
@@ -111,13 +118,57 @@ def pick_jobs():
     return picked
 
 
+def two_year_group(job):
+    facts = json.loads(job["desc_facts"] or "{}")
+    if facts.get("work") not in GOOD_WORK or NOT_ABOUT_YEARS.search(job["title"]):
+        return None
+    if job["desc_verdict"] == "keep":
+        return "2-year keep" if facts.get("min_years") == 2 else None
+    return {"experienced role, 2 years": "2-year drop", "experienced role, no years given": "no-years drop"}.get(job["desc_reason"])
+
+
+def pick_two_year_jobs(labels):
+    rules = load_rules()
+    db = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True, timeout=30)
+    db.row_factory = sqlite3.Row
+    rows = [dict(row) for row in db.execute(
+        "SELECT * FROM jobs WHERE desc_verdict IS NOT NULL AND description != '' AND closed_at IS NULL ORDER BY ats, job_id")]
+    db.close()
+    seen = {(row["company"], row["title"], trim(row["description"])) for row in labels.execute("SELECT * FROM labeled_jobs")}
+    groups = {name: [] for name in TWO_YEAR_SIZES}
+    dice = random.Random(SEED)
+    dice.shuffle(rows)
+    for job in rows:
+        name = two_year_group(job)
+        posting = (job["company"], job["title"], trim(job["description"]))
+        if not name or posting in seen or job["country"] not in (None, "", "US") or classify(rules, job)["verdict"] == "drop":
+            continue
+        seen.add(posting)
+        groups[name].append(job)
+    picked = []
+    companies = Counter()
+    for name, jobs in groups.items():
+        chosen = []
+        for job in jobs:
+            if len(chosen) < TWO_YEAR_SIZES[name] and companies[job["company"]] < SAME_COMPANY:
+                companies[job["company"]] += 1
+                chosen.append(job)
+        held = round(len(chosen) * HELD_BACK)
+        picked += [{**job, "picked_from": name, "picked_out_of": len(jobs), "held_back": int(index < held)}
+                   for index, job in enumerate(chosen)]
+        print(f"  {name:17} {len(chosen):3} of {len(jobs)}")
+    dice.shuffle(picked)
+    return picked
+
+
 def save_picks(db, picked):
+    start = db.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM labeled_jobs").fetchone()[0]
     db.executemany(
         "INSERT INTO labeled_jobs (position, ats, job_id, company, title, location, url, description, picked_from, "
         "picked_out_of, held_back, ai_verdict, ai_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [(position, job["ats"], job["job_id"], job["company"], job["title"], job["location"], job["url"],
           job["description"], job["picked_from"], job["picked_out_of"], job["held_back"], job["desc_verdict"],
-          job["desc_reason"]) for position, job in enumerate(picked, start=1)])
+          job["desc_reason"]) for position, job in enumerate(picked, start=start)])
     db.commit()
 
 
@@ -163,6 +214,12 @@ def main():
     if not total:
         print("Picking the jobs (only happens once)")
         save_picks(db, pick_jobs())
+    if "--two-years" in sys.argv:
+        if db.execute("SELECT 1 FROM labeled_jobs WHERE picked_from IN (?, ?, ?)", list(TWO_YEAR_SIZES)).fetchone():
+            print("The 2-year jobs were already added")
+        else:
+            print("Adding the 2-year jobs (only happens once)")
+            save_picks(db, pick_two_year_jobs(db))
     done, total = db.execute("SELECT COUNT(label), COUNT(*) FROM labeled_jobs").fetchone()
     db.close()
     print(f"{done} of {total} labeled. Every answer is saved right away. Press Ctrl+C here to stop.")

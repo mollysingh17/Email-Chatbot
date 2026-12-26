@@ -3,7 +3,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from fresh_jobs.choose.judge import EFFORT, MODEL, WORKERS, code_drop, decide, safe_ask
-from fresh_jobs.evaluate.label import connect_labels
+from fresh_jobs.evaluate.label import TWO_YEAR_SIZES, connect_labels
 from fresh_jobs.store import now
 from shared import runs
 
@@ -86,8 +86,9 @@ def score(run):
         for job, answer in zip(jobs, pool.map(judge_labeled, jobs)):
             job["answer"] = answer
     save_answers(db, run.id, jobs)
-    print_group("Random jobs", [job for job in jobs if job["picked_from"] != "hard case"])
+    print_group("Random jobs", [job for job in jobs if job["picked_from"] not in ("hard case", *TWO_YEAR_SIZES)])
     print_group("Tricky jobs", [job for job in jobs if job["picked_from"] == "hard case"])
+    print_group("2-year jobs", [job for job in jobs if job["picked_from"] in TWO_YEAR_SIZES])
     wrong = [job for job in jobs if job["answer"][0] not in (job["label"], "failed")]
     if wrong and FINAL:
         print("\nThe set-aside mistakes stay hidden, so no fix gets built around them")
