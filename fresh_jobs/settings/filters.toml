@@ -4,7 +4,9 @@ ignore = [
 ]
 drop_always = [
   '\bsenior\b', '\bsr\b\.?', '\bstaff\b', '\bprincipal\b', '\bmanagers?\b', '\bdirectors?\b',
-  '\bhead of\b', '\bvp\b', '\bvice president\b', '\biii\b', '\biv\b', '\blead\b', '\bleader\b',
+  '\bhead of\b', '\bvp\b', '\bvice[- ]president\b', '\biii\b', '\biv\b', '\blead\b', '\bleader\b',
+  '^(?!.*\b(junior|jr|entry|associate|new grad)\b).*(\bmid[- ]?(level|career)\b|[,(/-]\s*mid\b(?!-)|\bmid\)?\s*$)',
+  '\bfounding\b', '\btlm\b',
   '\bchief\b', '\bdistinguished\b', '\bavp\b', '\bcto\b', '(engineer|developer|scientist|analyst|researcher)\s*[,-]?\s*(3|4|5|6)\b',
   'ts/sci', '\bpolygraph\b', 'active (secret|top secret|ts)', 'clearance required',
   '(?<!level [12] or )(?<![12] or )(?<![12]/)\blevel\s*[3-6]\b', '\bexpert\b', '\bsme\b', '\b(smts|lmts|pmts)\b',
