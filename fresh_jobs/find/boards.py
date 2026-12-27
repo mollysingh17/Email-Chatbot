@@ -23,6 +23,11 @@ EIGHTFOLD_WAIT = 60
 EIGHTFOLD_TRIES = 8
 EIGHTFOLD_OLD_DAYS = 30
 EIGHTFOLD_ENTRY = re.compile(r"/careers/job/(\d+)-?([^?<]*)[^<]*</loc>.*?<lastmod>(\d{4}-\d\d-\d\d)", re.S)
+AMAZON_SEARCH = "https://www.amazon.jobs/en/search.json"
+AMAZON_PAGE = 100
+AMAZON_CAP = 10000
+AMAZON_TRIES = 4
+AMAZON_WAIT = 20
 WORKDAY_PAGE = 20
 WORKDAY_DELAY = 0.5
 WORKDAY_TRIES = 5
@@ -262,6 +267,54 @@ def eightfold_board(token):
     return list(found.values())
 
 
+def amazon_search(country, **search):
+    params = {"normalized_country_code[]": country, "result_limit": AMAZON_PAGE, "sort": "recent", **search}
+    for left in range(AMAZON_TRIES - 1, -1, -1):
+        pause(DELAY_SECONDS)
+        runs.count(requests=1)
+        try:
+            response = requests.get(AMAZON_SEARCH, params=params, headers=HEADERS, timeout=60)
+            if left and (response.status_code == 429 or response.status_code >= 500):
+                raise requests.ConnectionError(f"HTTP {response.status_code}")
+        except (requests.ConnectionError, requests.Timeout):
+            if not left:
+                raise
+            runs.count(retries=1)
+            pause(AMAZON_WAIT)
+            continue
+        response.raise_for_status()
+        return response.json()
+
+
+def amazon_job(posting):
+    places = [json.loads(place).get("normalizedLocation") for place in posting["locations"] or []]
+    return {
+        "job_id": posting["id_icims"],
+        "title": posting["title"],
+        "location": all_places(posting["normalized_location"], places),
+        "url": f"https://www.amazon.jobs{posting['job_path']}",
+        "published": datetime.strptime(posting["posted_date"], "%B %d, %Y").replace(tzinfo=timezone.utc).isoformat(),
+    }
+
+
+def amazon_board(country):
+    facets = amazon_search(country, **{"facets[]": "business_category"})["facets"]["business_category_facet"]
+    groups = {name: count for facet in facets for name, count in facet.items()}
+    if not groups or max(groups.values()) >= AMAZON_CAP:
+        raise ValueError("Amazon's groups are missing or too big to read in full")
+    found = {}
+    for group in groups:
+        offset, total = 0, 1
+        while offset < total:
+            page = amazon_search(country, **{"business_category[]": group, "offset": offset})
+            total = page["hits"]
+            found.update({posting["id_icims"]: amazon_job(posting) for posting in page["jobs"]})
+            offset += AMAZON_PAGE
+    if len(found) < sum(groups.values()) * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {sum(groups.values())} Amazon jobs")
+    return list(found.values())
+
+
 def listed_date(posted_on):
     match = POSTED_AGO.search(posted_on or "")
     if not match:
@@ -484,6 +537,7 @@ BOARDS = {
     "workday": workday_board,
     "oracle": oracle_board,
     "eightfold": eightfold_board,
+    "amazon": amazon_board,
 }
 
 

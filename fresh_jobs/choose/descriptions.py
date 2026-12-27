@@ -7,7 +7,7 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import WORKDAY_DELAY, Eightfold, ashby_page, get, load_watchlist, oracle_api, pause, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import WORKDAY_DELAY, Eightfold, amazon_search, ashby_page, get, load_watchlist, oracle_api, pause, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
@@ -116,6 +116,15 @@ def eightfold_text(token, job_id):
     return to_text(details.get("jobDescription") or details.get("job_description"))
 
 
+def amazon_text(country, job_id):
+    for job in amazon_search(country, base_query=job_id)["jobs"]:
+        if job["id_icims"] == job_id:
+            return "\n\n".join(["Description", to_text(job["description"]),
+                                "Basic qualifications", to_text(job["basic_qualifications"]),
+                                "Preferred qualifications", to_text(job["preferred_qualifications"])])[:MAX_CHARS]
+    raise ValueError("not on the board anymore")
+
+
 def workday_texts(token, job_ids):
     rules = load_rules()
     tenant, server, site = [part.strip() for part in token.split("|")]
@@ -146,7 +155,7 @@ def company_texts(ats, token, job_ids):
             yield job_id, texts.get(job_id) or ValueError("not on the board anymore")
         return
     fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text,
-             "eightfold": eightfold_text}.get(ats)
+             "eightfold": eightfold_text, "amazon": amazon_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")
