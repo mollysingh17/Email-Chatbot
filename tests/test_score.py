@@ -89,3 +89,11 @@ def test_second_score_says_what_got_fixed_and_what_broke(monkeypatch):
     run_score(monkeypatch, {1: "test"})
     counts, _ = run_score(monkeypatch, {2: "test"})
     assert (counts["compared_to_run"], counts["fixed"], counts["broken"]) == (1, 1, 1)
+
+
+def test_two_year_jobs_get_their_own_score(monkeypatch):
+    add_job(1, "keep")
+    add_job(2, "drop", picked_from="2-year keep")
+    counts, _ = run_score(monkeypatch, {})
+    assert (counts["random_jobs"], counts["random_right"]) == (1, 1)
+    assert (counts["2-year_jobs"], counts["2-year_bad_kept"]) == (1, 1)

@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from shared import runs
+from fresh_jobs import store
+from shared import runs, show_runs
 
 
 @pytest.fixture(autouse=True)
@@ -118,3 +119,46 @@ def test_nothing_breaks_without_a_run_or_a_database(monkeypatch, tmp_path):
     with runs.run("job engine", "sync"):
         with runs.step("read board", "Acme"):
             runs.count(requests=1)
+
+
+def make_jobs_db(monkeypatch, tmp_path, count=1):
+    monkeypatch.setattr(store, "DATA", tmp_path)
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "jobs.db")
+    monkeypatch.setattr(store, "_old_answers_saved", False)
+    db = store.connect()
+    db.executemany("INSERT INTO jobs (ats, job_id, company, title, desc_verdict, desc_reason, desc_facts, desc_model, desc_at, ai_verdict, ai_reason, ai_model, ai_at) "
+                   "VALUES ('greenhouse', ?, 'Acme', 'Software Engineer', 'keep', 'passes', '{\"min_years\": 1}', 'claude-haiku-5-5', "
+                   "'2026-12-20T10:00:00+00:00', 'keep', 'software', 'claude-haiku-5-5', '2026-12-19T10:00:00+00:00')", [(str(i),) for i in range(count)])
+    db.commit()
+    return db, [dict(row) for row in db.execute("SELECT * FROM jobs")]
+
+
+def test_judging_again_keeps_the_old_answer(monkeypatch, tmp_path, capsys):
+    db, jobs = make_jobs_db(monkeypatch, tmp_path, 2)
+    for reason in ("needs 3 years", "needs 4 years"):
+        with runs.run("job engine", "judge"):
+            store.save_judgment(db, jobs[0], "drop", reason, '{"min_years": 3}', "claude-haiku-5-5")
+    first = [row for row in rows("answers") if row["item"] == "greenhouse: 0" and row["stage"] == "description"]
+    assert [(row["verdict"], row["reason"], row["run_id"]) for row in first] == [("keep", "passes", None), ("drop", "needs 3 years", 1), ("drop", "needs 4 years", 2)]
+    assert len(rows("answers")) == 6
+    show_runs.show_job(runs.connect(), ["acme", "engineer"])
+    shown = capsys.readouterr().out
+    assert "KEEP  passes" in shown and "DROP  needs 4 years" in shown and "min years: 3" in shown
+
+
+def test_answers_outside_a_run_still_reach_the_jobs_database(monkeypatch, tmp_path):
+    db, jobs = make_jobs_db(monkeypatch, tmp_path)
+    store.save_judgment(db, jobs[0], "drop", "internship", "{}", "rule")
+    assert db.execute("SELECT desc_reason FROM jobs").fetchone()[0] == "internship"
+
+
+def test_instructions_are_saved_once_and_can_be_compared(capsys):
+    for system in ("old rule\nsame", "new rule\nsame", "new rule\nsame"):
+        with runs.run("job engine", "judge"):
+            runs.ask(fake_client(), "judge job", "greenhouse: 1", lambda message: {}, wording=system, model="claude-haiku-5-5", system=system)
+    db = runs.connect()
+    versions = [row[0] for row in db.execute("SELECT prompt_version FROM prompts ORDER BY rowid")]
+    assert len(versions) == 2
+    show_runs.show_prompt(db, versions)
+    shown = capsys.readouterr().out
+    assert "- old rule" in shown and "+ new rule" in shown and "same" not in shown
