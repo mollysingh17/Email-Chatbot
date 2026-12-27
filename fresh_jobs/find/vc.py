@@ -36,6 +36,7 @@ BOARD_LINKS = [
     ("lever", re.compile(r"(?:jobs|api)\.lever\.co/(?:v0/postings/)?([A-Za-z0-9_.-]+)", re.I)),
     ("ashby", re.compile(r"(?:jobs\.ashbyhq\.com|api\.ashbyhq\.com/posting-api/job-board)/([A-Za-z0-9_.%-]+)", re.I)),
     ("workday", re.compile(r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]+)", re.I)),
+    ("workable", re.compile(r"apply\.workable\.com/(?:api/v\d/(?:widget/)?accounts/)?(?!(?:api|j|view|jobs)(?:[/?#\"']|$))([A-Za-z0-9_-]+)", re.I)),
 ]
 ORACLE_LINK = re.compile(r"https?://([a-z0-9.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/(?:[^/]+/)?sites/([^/?#]+)", re.I)
 EIGHTFOLD_LINK = re.compile(r"https?://([a-z0-9.-]+)/careers(?:/job/|\?(?:.*&)?pid=)\d{11,}", re.I)
@@ -321,6 +322,11 @@ def open_board(ats, token):
         jobs = (ask(f"https://api.ashbyhq.com/posting-api/job-board/{token}") or {}).get("jobs") or []
         return {"listings": len(jobs), "name": token, "text": " ".join(job.get("descriptionPlain") or "" for job in jobs[:5]),
                 "last_posted": max((job.get("publishedAt") or "")[:10] for job in jobs)} if jobs else None
+    if ats == "workable":
+        board = ask(f"https://apply.workable.com/api/v1/widget/accounts/{token}") or {}
+        jobs = board.get("jobs") or []
+        return {"listings": len({job["shortcode"] for job in jobs}), "name": board["name"] or token, "text": board["name"] or "",
+                "last_posted": max(job["published_on"] or "" for job in jobs)} if jobs else None
     jobs = ask(f"https://api.lever.co/v0/postings/{token}?mode=json") or []
     return {"listings": len(jobs), "name": token, "text": " ".join(f"{job.get('descriptionPlain')} {job.get('additionalPlain')}" for job in jobs[:5]),
             "last_posted": ""} if jobs else None

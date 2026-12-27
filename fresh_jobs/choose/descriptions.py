@@ -67,6 +67,11 @@ def ashby_texts(token):
     }
 
 
+def workable_texts(token):
+    jobs = get(f"https://apply.workable.com/api/v1/widget/accounts/{token}?details=true", timeout=60)["jobs"]
+    return {job["shortcode"]: to_text(job["description"]) for job in jobs}
+
+
 @lru_cache(maxsize=None)
 def cities_in(country):
     world = geonamescache.GeonamesCache()
@@ -149,7 +154,8 @@ def company_texts(ats, token, job_ids):
     if ats == "workday":
         yield from workday_texts(token, job_ids)
         return
-    texts = ashby_texts(token) if ats == "ashby" else None
+    whole_board = {"ashby": ashby_texts, "workable": workable_texts}.get(ats)
+    texts = whole_board(token) if whole_board else None
     if texts is not None:
         for job_id in job_ids:
             yield job_id, texts.get(job_id) or ValueError("not on the board anymore")

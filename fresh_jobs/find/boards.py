@@ -141,6 +141,29 @@ def ashby_board(token):
         }
 
 
+def workable_places(job):
+    place = ", ".join(part for part in (job["city"], job["state"], job["country"]) if part)
+    remote = ", ".join(part for part in ("Remote", job["country"]) if part)
+    if not job["telecommuting"]:
+        return [place]
+    return [remote, place] if job["city"] or job["state"] else [remote]
+
+
+def workable_board(token):
+    jobs, places = {}, {}
+    for job in get(f"https://apply.workable.com/api/v1/widget/accounts/{token}")["jobs"]:
+        jobs[job["shortcode"]] = job
+        places.setdefault(job["shortcode"], []).extend(workable_places(job))
+    for job_id, job in jobs.items():
+        yield {
+            "job_id": job_id,
+            "title": job["title"],
+            "location": all_places(None, places[job_id]),
+            "url": f"https://apply.workable.com/{token}/j/{job_id}/",
+            "published": to_iso(job["published_on"]),
+        }
+
+
 def oracle_api(host, resource, finder, expand=""):
     return get(f"https://{host}/hcmRestApi/resources/latest/{resource}?onlyData=true&finder={finder}{expand}", timeout=60)["items"]
 
@@ -538,6 +561,7 @@ BOARDS = {
     "oracle": oracle_board,
     "eightfold": eightfold_board,
     "amazon": amazon_board,
+    "workable": workable_board,
 }
 
 

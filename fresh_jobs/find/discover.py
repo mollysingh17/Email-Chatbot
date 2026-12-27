@@ -181,7 +181,7 @@ def save_lookups(db, results):
 
 def find_from_companies(db):
     companies = list_companies()
-    tried = {row["key"]: row["website"] for row in db.execute("SELECT key, website FROM vc_companies WHERE result NOT LIKE 'error%'")}
+    tried = {row["key"]: row["website"] for row in db.execute("SELECT key, website FROM vc_companies WHERE result NOT LIKE 'error%' AND result != 'other: workable.com'")}
     todo = [company for key, company in sorted(companies.items())
             if key not in tried or ("my list" in company["vcs"] and company["url"] and not tried[key])]
     print(f"  {len(companies)} companies, {len(companies) - len(todo)} looked up before, looking up {len(todo)}...", flush=True)
