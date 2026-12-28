@@ -162,8 +162,8 @@ def state_ending():
 
 @lru_cache(maxsize=1)
 def country_names():
-    names = {plain(c["name"]) for c in geonamescache.GeonamesCache().get_countries().values()}
-    return (names | {"uk"}) - {"united states"}
+    countries = geonamescache.GeonamesCache().get_countries().values()
+    return {plain(c["name"]) for c in countries if c["iso"] not in US_CODES} | {"uk"}
 
 
 @lru_cache(maxsize=1)
@@ -235,7 +235,7 @@ def clearly_abroad(segment):
     parts += [plain(PLACE_EXTRAS.sub(" ", part)) for part in PLACE_PARTS.split(segment)]
     if any(part in us_city_names() or part in state_names() for part in parts):
         return False
-    return any(part in foreign_city_names() for part in parts)
+    return any(part in foreign_city_names() or part in country_names() for part in parts)
 
 
 def is_bare_remote(rules, segment):
