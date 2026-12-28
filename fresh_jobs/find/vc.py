@@ -43,8 +43,11 @@ BOARD_LINKS = [
     ("breezy", re.compile(r"(?:^|[^\w.-])(?!www\.|app\.|api\.|[a-z-]*cdn\.)([a-z0-9-]+)\.breezy\.hr", re.I)),
     ("workforcenow", re.compile(r"workforcenow\.adp\.com/[^\"'\s<>]*?[?&]cid=([0-9a-f-]{36})", re.I)),
     ("myjobs.adp", re.compile(r"myjobs\.adp\.com/(?!(?:public|assets|static)/)([A-Za-z0-9_-]+)", re.I)),
+    ("paylocity", re.compile(r"recruiting\.paylocity\.com/recruiting/jobs/all/([0-9a-f-]{36})", re.I)),
+    ("csod", re.compile(r"(?:^|[^\w.-])([a-z0-9-]+)\.csod\.com/ux/ats/careersite/(\d+)", re.I)),
 ]
-LISTED_LATER = {"workday", "rippling", "bamboohr", "applytojob", "breezy", "workforcenow", "myjobs.adp"}
+LISTED_LATER = {"csod", "paylocity", "workday", "rippling", "bamboohr", "applytojob", "breezy", "workforcenow", "myjobs.adp"}
+PAYLOCITY_JOB = re.compile(r"recruiting\.paylocity\.com/recruiting/jobs/details/\d+", re.I)
 ORACLE_LINK = re.compile(r"https?://([a-z0-9.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/(?:[^/]+/)?sites/([^/?#]+)", re.I)
 EIGHTFOLD_LINK = re.compile(r"https?://([a-z0-9.-]+)/careers(?:/job/|\?(?:.*&)?pid=)\d{11,}", re.I)
 NOT_BOARDS = {"embed", "v1", "boards", "js", "jobs", "job_app", "job_board", "wday", "ashby-embed-demo-org"}

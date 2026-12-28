@@ -7,7 +7,7 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, applytojob_feed, ashby_page, bamboohr_job, get, load_watchlist, myjobs_list, oracle_api, pause, rippling_job, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import PAYLOCITY, WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, applytojob_feed, ashby_page, bamboohr_job, csod_list, fetch, get, ibm_list, load_watchlist, myjobs_list, oracle_api, pause, rippling_job, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
@@ -98,6 +98,22 @@ def workforcenow_text(token, job_id):
     return to_text(get(f"{WORKFORCENOW}/{job_id.split(':')[1]}?cid={token}&lang=en_US&locale=en_US").get("requisitionDescription"))
 
 
+def paylocity_text(token, job_id):
+    page = fetch(f"{PAYLOCITY}/Details/{job_id}").text
+    start = page.find('<div class="job-preview-details')
+    if start < 0:
+        raise ValueError("not on the board anymore")
+    return to_text(re.sub(r"(?s)<(script|style).*?</\1>", " ", page[start:].split("<footer")[0]))
+
+
+def csod_texts(token):
+    return {job_id: to_text(job["externalDescription"]) for job_id, job in csod_list(token).items()}
+
+
+def ibm_texts(country):
+    return {job_id: to_text(job["body"]) for job_id, job in ibm_list(country).items()}
+
+
 @lru_cache(maxsize=None)
 def cities_in(country):
     world = geonamescache.GeonamesCache()
@@ -181,7 +197,7 @@ def company_texts(ats, token, job_ids):
         yield from workday_texts(token, job_ids)
         return
     whole_board = {"ashby": ashby_texts, "workable": workable_texts, "applytojob": applytojob_texts,
-                   "breezy": breezy_texts, "myjobs.adp": myjobs_texts}.get(ats)
+                   "breezy": breezy_texts, "myjobs.adp": myjobs_texts, "csod": csod_texts, "ibm": ibm_texts}.get(ats)
     texts = whole_board(token) if whole_board else None
     if texts is not None:
         for job_id in job_ids:
@@ -189,7 +205,7 @@ def company_texts(ats, token, job_ids):
         return
     fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text,
              "eightfold": eightfold_text, "amazon": amazon_text, "rippling": rippling_text,
-             "bamboohr": bamboohr_text, "workforcenow": workforcenow_text}.get(ats)
+             "bamboohr": bamboohr_text, "workforcenow": workforcenow_text, "paylocity": paylocity_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")

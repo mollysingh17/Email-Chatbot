@@ -9,7 +9,7 @@ import requests
 from curl_cffi import requests as browser_requests
 
 from fresh_jobs.find import vc
-from fresh_jobs.find.boards import BOARDS, EIGHTFOLD_PAGE, LISTS, WORKDAY_PAGE, Eightfold, load_watchlist, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import BOARDS, EIGHTFOLD_PAGE, LISTS, WORKDAY_PAGE, Eightfold, fetch, load_watchlist, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import check_location, check_title, load_rules
 from fresh_jobs.store import SETTINGS, connect, now
 from fresh_jobs.find.vc import board_from_link, squash
@@ -24,8 +24,9 @@ WEBSITE = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?$", re.I
 LOOKUP_WORKERS = 32
 CHECK_WORKERS = 24
 COPY_WORKERS = 12
+OPEN_WORKERS = 8
 SAVE_EVERY = 100
-READABLE_NOW = "'other: workable.com', 'other: rippling.com', 'other: bamboohr.com', 'other: breezy.hr', 'other: adp.com'"
+READABLE_NOW = "'other: workable.com', 'other: rippling.com', 'other: bamboohr.com', 'other: breezy.hr', 'other: adp.com', 'other: paylocity.com'"
 EIGHTFOLD_CHECK_JOBS = 100
 WORKDAY_SEARCHES = ["", "software", "engineer", "developer", "data", "firmware"]
 US_PLACE = re.compile(r"(United States( of America)?|USA|US)", re.I)
@@ -108,6 +109,25 @@ def read_simplify(name):
     return rows
 
 
+def open_link(link):
+    try:
+        found = vc.boards_in(fetch(link).text)
+    except requests.RequestException:
+        return None
+    return next((token for ats, token in found if ats == "paylocity"), "")
+
+
+def open_links(db, links):
+    db.execute("CREATE TABLE IF NOT EXISTS opened_links (link TEXT PRIMARY KEY, token TEXT)")
+    known = {row["link"]: row["token"] for row in db.execute("SELECT link, token FROM opened_links")}
+    todo = [link for link in dict.fromkeys(links) if vc.PAYLOCITY_JOB.search(link or "") and link not in known]
+    with ThreadPoolExecutor(OPEN_WORKERS) as pool:
+        opened = {link: token for link, token in zip(todo, pool.map(open_link, todo)) if token is not None}
+    db.executemany("INSERT INTO opened_links VALUES (?, ?)", opened.items())
+    db.commit()
+    return {link: ("paylocity", token) for link, token in (known | opened).items() if token}
+
+
 def find_from_links(db):
     readers = {name: (read_simplify, name) for name in SIMPLIFY}
     readers |= {name: (reader,) for name, reader in vc.JOB_PAGES.items()}
@@ -120,9 +140,9 @@ def find_from_links(db):
             except Exception as error:
                 print(f"  {name}: ERROR {type(error).__name__} {str(error)[:120]}", flush=True)
                 continue
-            boards = {}
+            boards, opened = {}, open_links(db, [link for _, link, _ in rows])
             for company, link, posted in dict.fromkeys(rows):
-                found = board_from_link(link)
+                found = board_from_link(link) or opened.get(link)
                 if found:
                     add_board(boards, *found, company, name, last_posted=posted)
             print(f"  {name}: {len(boards)} boards, {save_boards(db, boards)} new", flush=True)

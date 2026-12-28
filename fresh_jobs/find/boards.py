@@ -4,9 +4,11 @@ import re
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from urllib.parse import unquote
 from xml.etree import ElementTree
 
+import geonamescache
 import requests
 from curl_cffi import requests as browser_requests
 
@@ -31,6 +33,10 @@ WORKFORCENOW_PAGE = 20
 MYJOBS = ("https://my.adp.com/myadp_prefix/mycareer/public/staffing/v1/job-requisitions/apply-custom-filters"
           "?$select=reqId,jobTitle,publishedJobTitle,postingDate,requisitionLocations,jobDescription,jobQualifications&$filter=&tz=America/New_York")
 MYJOBS_PAGE = 100
+PAYLOCITY = "https://recruiting.paylocity.com/Recruiting/Jobs"
+CSOD_PAGE = 1000
+IBM_SEARCH = "https://www-api.ibm.com/search/api/v2"
+IBM_PAGE = 100
 AMAZON_SEARCH = "https://www.amazon.jobs/en/search.json"
 AMAZON_PAGE = 100
 AMAZON_CAP = 10000
@@ -299,6 +305,87 @@ def myjobs_board(token):
     for job_id, job in jobs.items():
         yield {"job_id": job_id, "title": job.get("publishedJobTitle") or job.get("jobTitle"), "location": adp_places(job),
                "url": f"https://myjobs.adp.com/{token}/cx/job-details?reqId={job['reqId']}", "published": to_iso(job.get("postingDate"))}
+
+
+def paylocity_place(job):
+    place = job.get("JobLocation") or {}
+    city, state, country = place.get("City"), place.get("State"), place.get("Country")
+    name = joined(city, state, None if state and country == "USA" else country) if city else job.get("LocationName")
+    return all_places("Remote" if job.get("IsRemote") else None, [name])
+
+
+def paylocity_board(token):
+    page = fetch(f"{PAYLOCITY}/All/{token}", 60).text
+    start = page.index("{", page.index("window.pageData"))
+    for job in json.JSONDecoder().raw_decode(page, start)[0]["Jobs"]:
+        yield {"job_id": str(job["JobId"]), "title": job["JobTitle"], "location": paylocity_place(job),
+               "url": f"{PAYLOCITY}/Details/{job['JobId']}", "published": to_iso(job["PublishedDate"])}
+
+
+def post(url, body, headers=HEADERS):
+    pause(DELAY_SECONDS)
+    runs.count(requests=1)
+    response = requests.post(url, json=body, headers=headers, timeout=60)
+    response.raise_for_status()
+    return response.json()
+
+
+def csod_list(token):
+    name, site = token.split("|")
+    page = fetch(f"https://{name}.csod.com/ux/ats/careersite/{site}/home?c={name}", 60).text
+    key, api = (re.search(rf'"{field}":"([^"]+)"', page).group(1) for field in ("token", "cloud"))
+    found, number, total = {}, 1, 1
+    while (number - 1) * CSOD_PAGE < total:
+        search = {"careerSiteId": int(site), "careerSitePageId": int(site), "pageNumber": number, "pageSize": CSOD_PAGE,
+                  "cultureId": 1, "cultureName": "en-US", "searchText": ""}
+        data = post(f"{api.rstrip('/')}/rec-job-search/external/jobs", search, {**HEADERS, "Authorization": f"Bearer {key}"})["data"]
+        total = data["totalCount"]
+        found.update({f"{token}:{job['requisitionId']}": job for job in data["requisitions"]})
+        number += 1
+    if len(found) < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {total} jobs")
+    return found
+
+
+@lru_cache(maxsize=None)
+def country_name(code):
+    return (geonamescache.GeonamesCache().get_countries().get(code) or {}).get("name", code)
+
+
+def csod_place(place):
+    code = place.get("country")
+    return joined(place.get("city"), place.get("state"), None if code == "US" and place.get("state") else country_name(code))
+
+
+def csod_board(token):
+    name, site = token.split("|")
+    for job_id, job in csod_list(token).items():
+        posted = job["postingEffectiveDate"]
+        yield {"job_id": job_id, "title": job["displayJobTitle"], "location": all_places(None, [csod_place(place) for place in job["locations"] or []]),
+               "url": f"https://{name}.csod.com/ux/ats/careersite/{site}/home/requisition/{job['requisitionId']}?c={name}",
+               "published": datetime.strptime(posted, "%m/%d/%Y").replace(tzinfo=timezone.utc).isoformat() if posted else None}
+
+
+def ibm_list(country):
+    found, start, total = {}, 0, 1
+    while start < total:
+        hits = post(IBM_SEARCH, {
+            "appId": "careers", "scopes": ["careers2"], "query": {"bool": {"must": []}}, "lang": "zz", "localeSelector": {},
+            "sm": {"query": "", "lang": "zz"}, "post_filter": {"term": {"field_keyword_05": country}},
+            "size": IBM_PAGE, "from": start, "sort": [{"_id": "asc"}],
+            "_source": ["title", "url", "dcdate", "body", "field_keyword_17", "field_keyword_19"]})["hits"]
+        total = hits["total"]["value"]
+        found.update({hit["_source"]["url"].split("jobId=")[1]: hit["_source"] for hit in hits["hits"]})
+        start += IBM_PAGE
+    if len(found) < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {total} jobs")
+    return found
+
+
+def ibm_board(country):
+    for job_id, job in ibm_list(country).items():
+        yield {"job_id": job_id, "title": job["title"], "url": job["url"], "published": to_iso(job["dcdate"]),
+               "location": all_places("Remote, US" if job.get("field_keyword_17") == "Remote" else None, [job.get("field_keyword_19")])}
 
 
 def oracle_api(host, resource, finder, expand=""):
@@ -705,6 +792,9 @@ BOARDS = {
     "breezy": breezy_board,
     "workforcenow": workforcenow_board,
     "myjobs.adp": myjobs_board,
+    "paylocity": paylocity_board,
+    "csod": csod_board,
+    "ibm": ibm_board,
 }
 LISTS = {"rippling": rippling_list, "bamboohr": bamboohr_list}
 
