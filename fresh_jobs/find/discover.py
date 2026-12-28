@@ -9,7 +9,7 @@ import requests
 from curl_cffi import requests as browser_requests
 
 from fresh_jobs.find import vc
-from fresh_jobs.find.boards import BOARDS, EIGHTFOLD_PAGE, WORKDAY_PAGE, Eightfold, load_watchlist, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import BOARDS, EIGHTFOLD_PAGE, LISTS, WORKDAY_PAGE, Eightfold, load_watchlist, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import check_location, check_title, load_rules
 from fresh_jobs.store import SETTINGS, connect, now
 from fresh_jobs.find.vc import board_from_link, squash
@@ -25,6 +25,7 @@ LOOKUP_WORKERS = 32
 CHECK_WORKERS = 24
 COPY_WORKERS = 12
 SAVE_EVERY = 100
+READABLE_NOW = "'other: workable.com', 'other: rippling.com', 'other: bamboohr.com', 'other: breezy.hr', 'other: adp.com'"
 EIGHTFOLD_CHECK_JOBS = 100
 WORKDAY_SEARCHES = ["", "software", "engineer", "developer", "data", "firmware"]
 US_PLACE = re.compile(r"(United States( of America)?|USA|US)", re.I)
@@ -181,7 +182,8 @@ def save_lookups(db, results):
 
 def find_from_companies(db):
     companies = list_companies()
-    tried = {row["key"]: row["website"] for row in db.execute("SELECT key, website FROM vc_companies WHERE result NOT LIKE 'error%' AND result != 'other: workable.com'")}
+    tried = {row["key"]: row["website"] for row in db.execute("SELECT key, website FROM vc_companies WHERE result NOT LIKE 'error%' "
+                                                                f"AND result NOT IN ({READABLE_NOW})")}
     todo = [company for key, company in sorted(companies.items())
             if key not in tried or ("my list" in company["vcs"] and company["url"] and not tried[key])]
     print(f"  {len(companies)} companies, {len(companies) - len(todo)} looked up before, looking up {len(todo)}...", flush=True)
@@ -274,7 +276,7 @@ def check_board(rules, row):
         elif row["ats"] == "eightfold":
             total, jobs = eightfold_sample(row["token"], rules)
         else:
-            jobs = list(BOARDS[row["ats"]](row["token"]))
+            jobs = list(LISTS.get(row["ats"], BOARDS[row["ats"]])(row["token"]))
             total = len(jobs)
     except Exception as error:
         return row, "broken", None, None, why_broken(row, error)

@@ -37,7 +37,14 @@ BOARD_LINKS = [
     ("ashby", re.compile(r"(?:jobs\.ashbyhq\.com|api\.ashbyhq\.com/posting-api/job-board)/([A-Za-z0-9_.%-]+)", re.I)),
     ("workday", re.compile(r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]+)", re.I)),
     ("workable", re.compile(r"apply\.workable\.com/(?:api/v\d/(?:widget/)?accounts/)?(?!(?:api|j|view|jobs)(?:[/?#\"']|$))([A-Za-z0-9_-]+)", re.I)),
+    ("rippling", re.compile(r"ats\.rippling\.com/(?:[a-z]{2}-[a-z]{2}/)?([A-Za-z0-9_.-]+)/jobs", re.I)),
+    ("bamboohr", re.compile(r"(?:^|[^\w.-])(?!www\.)([a-z0-9-]+)\.bamboohr\.com/(?:careers|jobs)", re.I)),
+    ("applytojob", re.compile(r"(?:^|[^\w.-])(?!www\.|app\.)([a-z0-9-]+)\.applytojob\.com", re.I)),
+    ("breezy", re.compile(r"(?:^|[^\w.-])(?!www\.|app\.|api\.|[a-z-]*cdn\.)([a-z0-9-]+)\.breezy\.hr", re.I)),
+    ("workforcenow", re.compile(r"workforcenow\.adp\.com/[^\"'\s<>]*?[?&]cid=([0-9a-f-]{36})", re.I)),
+    ("myjobs.adp", re.compile(r"myjobs\.adp\.com/(?!(?:public|assets|static)/)([A-Za-z0-9_-]+)", re.I)),
 ]
+LISTED_LATER = {"workday", "rippling", "bamboohr", "applytojob", "breezy", "workforcenow", "myjobs.adp"}
 ORACLE_LINK = re.compile(r"https?://([a-z0-9.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/(?:[^/]+/)?sites/([^/?#]+)", re.I)
 EIGHTFOLD_LINK = re.compile(r"https?://([a-z0-9.-]+)/careers(?:/job/|\?(?:.*&)?pid=)\d{11,}", re.I)
 NOT_BOARDS = {"embed", "v1", "boards", "js", "jobs", "job_app", "job_board", "wday", "ashby-embed-demo-org"}
@@ -311,7 +318,7 @@ def ask(url):
 
 
 def open_board(ats, token):
-    if ats == "workday":
+    if ats in LISTED_LATER:
         return {"listings": 0, "name": token.split("|")[0], "text": "", "last_posted": ""}
     if ats == "greenhouse":
         board = ask(f"https://boards-api.greenhouse.io/v1/boards/{token}")

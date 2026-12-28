@@ -5,6 +5,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote
+from xml.etree import ElementTree
 
 import requests
 from curl_cffi import requests as browser_requests
@@ -23,6 +24,13 @@ EIGHTFOLD_WAIT = 60
 EIGHTFOLD_TRIES = 8
 EIGHTFOLD_OLD_DAYS = 30
 EIGHTFOLD_ENTRY = re.compile(r"/careers/job/(\d+)-?([^?<]*)[^<]*</loc>.*?<lastmod>(\d{4}-\d\d-\d\d)", re.S)
+RIPPLING = "https://api.rippling.com/platform/api/ats/v1/board"
+WORKFORCENOW = "https://workforcenow.adp.com/mascsr/default/careercenter/public/events/staffing/v1/job-requisitions"
+WORKFORCENOW_PAGES = "https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html"
+WORKFORCENOW_PAGE = 20
+MYJOBS = ("https://my.adp.com/myadp_prefix/mycareer/public/staffing/v1/job-requisitions/apply-custom-filters"
+          "?$select=reqId,jobTitle,publishedJobTitle,postingDate,requisitionLocations,jobDescription,jobQualifications&$filter=&tz=America/New_York")
+MYJOBS_PAGE = 100
 AMAZON_SEARCH = "https://www.amazon.jobs/en/search.json"
 AMAZON_PAGE = 100
 AMAZON_CAP = 10000
@@ -49,12 +57,16 @@ def pause(seconds):
     runs.count(paused_seconds=seconds)
 
 
-def get(url, timeout=20):
+def fetch(url, timeout=20, headers=HEADERS):
     pause(DELAY_SECONDS)
     runs.count(requests=1)
-    response = requests.get(url, headers=HEADERS, timeout=timeout)
+    response = requests.get(url, headers=headers, timeout=timeout)
     response.raise_for_status()
-    return response.json()
+    return response
+
+
+def get(url, timeout=20, headers=HEADERS):
+    return fetch(url, timeout, headers).json()
 
 
 def to_iso(value):
@@ -162,6 +174,131 @@ def workable_board(token):
             "url": f"https://apply.workable.com/{token}/j/{job_id}/",
             "published": to_iso(job["published_on"]),
         }
+
+
+def joined(*parts):
+    return ", ".join(part for part in parts if part)
+
+
+def with_dates(ats, jobs, open_day):
+    known, rules = known_dates(ats, ""), load_rules()
+    for job in jobs:
+        job["published"] = known.get(job["job_id"], (None, None))[1]
+        if job["published"] is None and check_title(rules, job["title"] or "")[0] != "drop":
+            try:
+                job["published"] = to_iso(open_day(job["job_id"]))
+            except requests.RequestException:
+                runs.count(dates_missed=1)
+        yield job
+
+
+def rippling_job(token, job_id):
+    return get(f"{RIPPLING}/{token}/jobs/{job_id}")
+
+
+def rippling_list(token):
+    jobs = {}
+    for job in get(f"{RIPPLING}/{token}/jobs"):
+        place = (job.get("workLocation") or {}).get("label")
+        same = jobs.setdefault(job["uuid"], {"job_id": job["uuid"], "title": job["name"], "location": "", "url": job["url"], "published": None})
+        same["location"] = all_places(same["location"], [place])
+    return list(jobs.values())
+
+
+def rippling_board(token):
+    return with_dates("rippling", rippling_list(token), lambda job_id: rippling_job(token, job_id).get("createdOn"))
+
+
+def bamboohr_job(token, job_id):
+    return get(f"https://{token}.bamboohr.com/careers/{job_id.split(':')[1]}/detail")["result"]["jobOpening"]
+
+
+def bamboohr_place(job):
+    near, far = job.get("location") or {}, job.get("atsLocation") or {}
+    place = joined(far.get("city") or near.get("city"), far.get("state") or far.get("province") or near.get("state"), far.get("country"))
+    remote = joined("Remote", far.get("country")) if str(job.get("locationType")) == "1" else None
+    return all_places(remote, [place])
+
+
+def bamboohr_list(token):
+    return [{"job_id": f"{token}:{job['id']}", "title": job["jobOpeningName"], "location": bamboohr_place(job),
+             "url": f"https://{token}.bamboohr.com/careers/{job['id']}", "published": None}
+            for job in get(f"https://{token}.bamboohr.com/careers/list")["result"]]
+
+
+def bamboohr_board(token):
+    return with_dates("bamboohr", bamboohr_list(token), lambda job_id: bamboohr_job(token, job_id).get("datePosted"))
+
+
+def applytojob_feed(token):
+    page = fetch(f"https://app.jazz.co/feeds/export/jobs/{token}", 60)
+    return [{field.tag: (field.text or "").strip() for field in job} for job in ElementTree.fromstring(page.content).iter("job")]
+
+
+def applytojob_board(token):
+    for job in applytojob_feed(token):
+        day = job["id"].split("_")[1]
+        yield {"job_id": job["id"], "title": job["title"], "location": joined(job["city"], job["state"], job["country"]),
+               "url": job["url"], "published": to_iso(f"{day[:4]}-{day[4:6]}-{day[6:8]}")}
+
+
+def breezy_place(place):
+    country = (place.get("country") or {}).get("name")
+    name = joined(place.get("name"), None if country == "United States" else country)
+    return [joined("Remote", country), name] if place.get("is_remote") else [name]
+
+
+def breezy_board(token):
+    for job in get(f"https://{token}.breezy.hr/json"):
+        places = job.get("locations") or [job.get("location") or {}]
+        yield {"job_id": job["id"], "title": job["name"], "url": job["url"], "published": to_iso(job.get("published_date")),
+               "location": all_places(None, [name for place in places for name in breezy_place(place)])}
+
+
+def adp_place(place):
+    address = place.get("address") or {}
+    state = (address.get("countrySubdivisionLevel1") or {}).get("codeValue")
+    country = (address.get("country") or {}).get("codeValue")
+    name = place.get("nameCode") or {}
+    if not address.get("cityName"):
+        return name.get("shortName") or name.get("longName") or joined(state, country)
+    return joined(address["cityName"], state, None if state and country in ("USA", "US") else country)
+
+
+def adp_places(job):
+    return all_places(None, [adp_place(place) for place in job.get("requisitionLocations") or []])
+
+
+def workforcenow_board(token):
+    found, start, total = {}, 1, 1
+    while start <= total:
+        page = get(f"{WORKFORCENOW}?cid={token}&lang=en_US&locale=en_US&$top={WORKFORCENOW_PAGE}&$skip={start}", 60)
+        total = page["meta"]["totalNumber"]
+        for job in page.get("jobRequisitions") or []:
+            job_id = f"{token}:{job['itemID']}"
+            found[job_id] = {"job_id": job_id, "title": job.get("requisitionTitle"), "location": adp_places(job),
+                             "url": f"{WORKFORCENOW_PAGES}?cid={token}&jobId={job['itemID']}", "published": to_iso(job.get("postDate"))}
+        start += WORKFORCENOW_PAGE
+    return list(found.values())
+
+
+def myjobs_list(token):
+    site = get(f"https://myjobs.adp.com/public/staffing/v1/career-site/{token}")
+    headers = {**HEADERS, "myjobstoken": site["myJobsToken"], "rolecode": "manager"}
+    found, start, total = [], 0, 1
+    while start < total:
+        page = get(f"{MYJOBS}&$top={MYJOBS_PAGE}&$skip={start}", 60, headers)
+        total = page["count"]
+        found += page.get("jobRequisitions") or []
+        start += MYJOBS_PAGE
+    return found
+
+
+def myjobs_board(token):
+    jobs = {f"{token}:{job['reqId']}": job for job in myjobs_list(token)}
+    for job_id, job in jobs.items():
+        yield {"job_id": job_id, "title": job.get("publishedJobTitle") or job.get("jobTitle"), "location": adp_places(job),
+               "url": f"https://myjobs.adp.com/{token}/cx/job-details?reqId={job['reqId']}", "published": to_iso(job.get("postingDate"))}
 
 
 def oracle_api(host, resource, finder, expand=""):
@@ -562,7 +699,14 @@ BOARDS = {
     "eightfold": eightfold_board,
     "amazon": amazon_board,
     "workable": workable_board,
+    "rippling": rippling_board,
+    "bamboohr": bamboohr_board,
+    "applytojob": applytojob_board,
+    "breezy": breezy_board,
+    "workforcenow": workforcenow_board,
+    "myjobs.adp": myjobs_board,
 }
+LISTS = {"rippling": rippling_list, "bamboohr": bamboohr_list}
 
 
 def load_watchlist(path=WATCHLIST, discovered=True):

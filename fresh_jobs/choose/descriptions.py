@@ -7,7 +7,7 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import WORKDAY_DELAY, Eightfold, amazon_search, ashby_page, get, load_watchlist, oracle_api, pause, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, applytojob_feed, ashby_page, bamboohr_job, get, load_watchlist, myjobs_list, oracle_api, pause, rippling_job, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
@@ -70,6 +70,32 @@ def ashby_texts(token):
 def workable_texts(token):
     jobs = get(f"https://apply.workable.com/api/v1/widget/accounts/{token}?details=true", timeout=60)["jobs"]
     return {job["shortcode"]: to_text(job["description"]) for job in jobs}
+
+
+def applytojob_texts(token):
+    return {job["id"]: to_text(job["description"]) for job in applytojob_feed(token)}
+
+
+def breezy_texts(token):
+    return {job["id"]: to_text(job.get("description")) for job in get(f"https://{token}.breezy.hr/json?verbose=true", 60)}
+
+
+def myjobs_texts(token):
+    return {f"{token}:{job['reqId']}": to_text(f"{job.get('jobDescription') or ''}<br>{job.get('jobQualifications') or ''}")
+            for job in myjobs_list(token)}
+
+
+def rippling_text(token, job_id):
+    parts = rippling_job(token, job_id)["description"]
+    return "\n\n".join(text for text in (to_text(parts.get("role")), to_text(parts.get("company"))) if text)[:MAX_CHARS]
+
+
+def bamboohr_text(token, job_id):
+    return to_text(bamboohr_job(token, job_id)["description"])
+
+
+def workforcenow_text(token, job_id):
+    return to_text(get(f"{WORKFORCENOW}/{job_id.split(':')[1]}?cid={token}&lang=en_US&locale=en_US").get("requisitionDescription"))
 
 
 @lru_cache(maxsize=None)
@@ -154,14 +180,16 @@ def company_texts(ats, token, job_ids):
     if ats == "workday":
         yield from workday_texts(token, job_ids)
         return
-    whole_board = {"ashby": ashby_texts, "workable": workable_texts}.get(ats)
+    whole_board = {"ashby": ashby_texts, "workable": workable_texts, "applytojob": applytojob_texts,
+                   "breezy": breezy_texts, "myjobs.adp": myjobs_texts}.get(ats)
     texts = whole_board(token) if whole_board else None
     if texts is not None:
         for job_id in job_ids:
             yield job_id, texts.get(job_id) or ValueError("not on the board anymore")
         return
     fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text,
-             "eightfold": eightfold_text, "amazon": amazon_text}.get(ats)
+             "eightfold": eightfold_text, "amazon": amazon_text, "rippling": rippling_text,
+             "bamboohr": bamboohr_text, "workforcenow": workforcenow_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")
