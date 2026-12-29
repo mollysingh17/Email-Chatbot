@@ -133,7 +133,7 @@ function showJob(job) {
   byId("title").textContent = job.title;
   byId("company").textContent = job.company;
   byId("place").textContent = job.place ? `, ${job.place}` : "";
-  byId("when").textContent = `Posted ${shortDate(job)}, ${ago === 0 ? "today" : ago === 1 ? "1 day ago" : `${ago} days ago`}`;
+  byId("when").textContent = `Posted ${job.around ? "around " : ""}${shortDate(job)}, ${ago === 0 ? "today" : ago === 1 ? "1 day ago" : `${ago} days ago`}`;
   byId("repost").textContent = job.repost;
   byId("repost").hidden = !job.repost;
   const safe = /^https?:\/\//i.test(job.url);

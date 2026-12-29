@@ -126,6 +126,7 @@ def for_page(job):
         "place": where(job),
         "area": job["check"]["area"].replace(" (check)", ""),
         "date": job["date_key"],
+        "around": job["date_label"].startswith("around"),
         "repost": repost[:1].upper() + repost[1:],
         "url": job["url"],
         "description": job["description"] or "",

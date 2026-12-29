@@ -3,7 +3,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from fresh_jobs.find.boards import load_watchlist
+from fresh_jobs.find.boards import ESTIMATED, load_watchlist
 from fresh_jobs.choose.filters import classify, load_rules
 from shared import runs
 
@@ -33,7 +33,8 @@ def first_syncs(db):
 
 def job_date(job, first_sync):
     if job["published"]:
-        return job["published"][:10], job["published"][:10]
+        day = job["published"][:10]
+        return day, f"around {day}" if job["posted_note"] == ESTIMATED else day
     if job["posted_note"]:
         return "", job["posted_note"]
     seen = job["first_seen"][:10]

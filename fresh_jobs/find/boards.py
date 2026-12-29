@@ -1,10 +1,13 @@
 import csv
+import html
 import json
 import re
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from bisect import bisect_left
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
+from threading import Lock
 from urllib.parse import unquote
 from xml.etree import ElementTree
 
@@ -12,7 +15,7 @@ import geonamescache
 import requests
 from curl_cffi import requests as browser_requests
 
-from fresh_jobs.choose.filters import check_title, load_rules
+from fresh_jobs.choose.filters import check_location, check_title, load_rules
 from fresh_jobs.store import DB_PATH, SETTINGS
 from shared import runs
 
@@ -34,6 +37,17 @@ MYJOBS = ("https://my.adp.com/myadp_prefix/mycareer/public/staffing/v1/job-requi
           "?$select=reqId,jobTitle,publishedJobTitle,postingDate,requisitionLocations,jobDescription,jobQualifications&$filter=&tz=America/New_York")
 MYJOBS_PAGE = 100
 PAYLOCITY = "https://recruiting.paylocity.com/Recruiting/Jobs"
+PAYLOCITY_TRIES = 4
+PAYLOCITY_WAIT = 15
+GEM = "https://api.gem.com/job_board/v0"
+JOBVITE = "https://jobs.jobvite.com"
+JOBVITE_TOTAL = re.compile(r"jv-pagination-text[^>]*>[^<]*? of ([0-9,]+)")
+SIMPLIFY_JOBS = "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json"
+ENOUGH_LISTINGS = 100
+ESTIMATED = "around"
+ONE_DOWNLOAD = Lock()
+SUCCESSFACTORS_DAY = re.compile(r'lang="[a-z]{2}-(US|GB)" class="rtltextaligneligible">\s*(\d{1,2})/(\d{1,2})/(\d{2,4})\s*<')
+SUCCESSFACTORS_TAGS = "{http://base.google.com/ns/1.0}"
 CSOD_PAGE = 1000
 IBM_SEARCH = "https://www-api.ibm.com/search/api/v2"
 IBM_PAGE = 100
@@ -190,7 +204,8 @@ def with_dates(ats, jobs, open_day):
     known, rules = known_dates(ats, ""), load_rules()
     for job in jobs:
         job["published"] = known.get(job["job_id"], (None, None))[1]
-        if job["published"] is None and check_title(rules, job["title"] or "")[0] != "drop":
+        abroad = check_location(rules, job["location"] or "")[1] is None
+        if job["published"] is None and not abroad and check_title(rules, job["title"] or "")[0] != "drop":
             try:
                 job["published"] = to_iso(open_day(job["job_id"]))
             except requests.RequestException:
@@ -315,7 +330,7 @@ def paylocity_place(job):
 
 
 def paylocity_board(token):
-    page = fetch(f"{PAYLOCITY}/All/{token}", 60).text
+    page = paylocity_page(f"All/{token}", 60)
     start = page.index("{", page.index("window.pageData"))
     for job in json.JSONDecoder().raw_decode(page, start)[0]["Jobs"]:
         yield {"job_id": str(job["JobId"]), "title": job["JobTitle"], "location": paylocity_place(job),
@@ -386,6 +401,159 @@ def ibm_board(country):
     for job_id, job in ibm_list(country).items():
         yield {"job_id": job_id, "title": job["title"], "url": job["url"], "published": to_iso(job["dcdate"]),
                "location": all_places("Remote, US" if job.get("field_keyword_17") == "Remote" else None, [job.get("field_keyword_19")])}
+
+
+def paylocity_page(path, timeout=20):
+    for left in range(PAYLOCITY_TRIES - 1, -1, -1):
+        try:
+            return fetch(f"{PAYLOCITY}/{path}", timeout).text
+        except requests.HTTPError as error:
+            if error.response.status_code != 429 or not left:
+                raise
+            runs.count(retries=1)
+            pause(PAYLOCITY_WAIT)
+
+
+def gem_board(token):
+    for job in get(f"{GEM}/{token}/job_posts/", 60):
+        place = (job.get("location") or {}).get("name")
+        offices = [office.get("name") for office in job.get("offices") or []]
+        offices = [name for name in offices if name and not (place and name.strip().lower() == "remote")]
+        yield {"job_id": job["id"], "title": job["title"], "location": all_places(place, offices),
+               "url": job["absolute_url"], "published": to_iso(job.get("first_published_at"))}
+
+
+def successfactors_place(place, has_codes):
+    parts = [part.strip() for part in place.split(",") if part.strip()]
+    if len(parts) > 1 and re.search(r"\d", parts[-1]):
+        parts.pop()
+    if has_codes and parts:
+        code = parts.pop()
+        parts += [] if code == "US" and len(parts) > 1 else [country_name(code)]
+    return ", ".join(parts)
+
+
+def successfactors_jobs(host):
+    feed = ElementTree.fromstring(fetch(f"https://{host}/sitemal.xml", 120).content)
+    if feed.tag != "rss":
+        raise ValueError("no job feed")
+    names = ("title", "description", "link", f"{SUCCESSFACTORS_TAGS}id", f"{SUCCESSFACTORS_TAGS}location")
+    return [[(job.findtext(name) or "").strip() for name in names] for job in feed.iter("item")]
+
+
+def successfactors_list(host):
+    rows = successfactors_jobs(host)
+    has_codes = any(re.search(r", US(?:,|$)", place) for *_, place in rows)
+    return [{"job_id": f"{host}:{number}", "title": title.removesuffix(f" ({place})"), "url": url.split("?")[0],
+             "location": successfactors_place(place, has_codes), "published": None} for title, _, url, number, place in rows]
+
+
+@lru_cache(maxsize=None)
+def first_listings():
+    earliest = {}
+    for listing in get(SIMPLIFY_JOBS, 60):
+        number = re.search(r"/(\d{8,})/?\?.*ats=successfactors", listing.get("url") or "")
+        if number and listing.get("date_posted"):
+            day = datetime.fromtimestamp(listing["date_posted"], timezone.utc).date().isoformat()
+            series = earliest.setdefault(number.group(1)[-2:], {})
+            series[int(number.group(1))] = min(day, series.get(int(number.group(1)), day))
+    listings = {}
+    for series, days in earliest.items():
+        if len(days) >= ENOUGH_LISTINGS:
+            oldest, points = date.today().isoformat(), []
+            for number in sorted(days, reverse=True):
+                oldest = min(oldest, days[number])
+                points.append((number, oldest))
+            listings[series] = points[::-1]
+    return listings
+
+
+def day_from_number(number):
+    with ONE_DOWNLOAD:
+        points = first_listings().get(number[-2:])
+    if not points:
+        return None
+    spot = bisect_left(points, (int(number), ""))
+    return points[spot][1] if spot < len(points) else date.today().isoformat()
+
+
+def day_from_page(page):
+    for language, *numbers in SUCCESSFACTORS_DAY.findall(page):
+        day, month = numbers[:2] if language == "GB" else numbers[1::-1]
+        found = f"{2000 + int(numbers[2]) % 100}-{int(month):02}-{int(day):02}"
+        if found <= date.today().isoformat():
+            return found
+    return None
+
+
+def successfactors_known(host):
+    if not DB_PATH.exists():
+        return {}
+    db = sqlite3.connect(DB_PATH)
+    rows = db.execute("SELECT job_id, published, posted_note FROM jobs WHERE ats = 'successfactors' AND job_id LIKE ?", (f"{host}:%",)).fetchall()
+    db.close()
+    return {job_id: (published, note) for job_id, published, note in rows}
+
+
+def successfactors_board(host):
+    known, rules = successfactors_known(host), load_rules()
+    shows_days = not known or any(day and note != ESTIMATED for day, note in known.values())
+    for job in successfactors_list(host):
+        job_id, number = job["job_id"], job["job_id"].split(":")[1]
+        if job_id in known:
+            job["published"], job["posted_note"] = known[job_id]
+        else:
+            abroad = check_location(rules, job["location"])[1] is None
+            if shows_days and not abroad and check_title(rules, job["title"])[0] != "drop":
+                try:
+                    page = fetch(f"https://{host}/job/x/{number}/", 60)
+                    shows_days = bool(re.search(r"/\d+-[a-z]{2}_[A-Z]{2}", page.url))
+                    job["published"] = day_from_page(page.text) if shows_days else None
+                except requests.RequestException:
+                    runs.count(dates_missed=1)
+            if not known and not job["published"]:
+                job["published"] = day_from_number(number)
+                job["posted_note"] = ESTIMATED if job["published"] else None
+        yield job
+
+
+def jobvite_rows(page):
+    for row in re.split(r'(?=<a [^>]*href="[^"]*/job/)', page)[1:]:
+        title = row.split("</a>")[0].split("jv-job-list-name")[-1].split(">", 1)[1]
+        place = row.split("jv-job-list-location")[-1].split(">", 1)[1] if "jv-job-list-location" in row else ""
+        texts = (re.split(r"</a>|</td>|</li>|<div class=", text)[0] for text in (title, place.replace('<div class="jv-meta">', "")))
+        yield re.search(r"/job/([A-Za-z0-9]+)", row).group(1), *(" ".join(html.unescape(re.sub(r"<[^>]+>", " ", text)).split()).replace(" ,", ",") for text in texts)
+
+
+def jobvite_list(token):
+    found, number, total, before = {}, 0, 0, -1
+    while not number or before < len(found) < total:
+        before = len(found)
+        page = fetch(f"{JOBVITE}/{token}/search?p={number}", 60).text
+        if "jv-" not in page:
+            raise ValueError("no job list")
+        count = JOBVITE_TOTAL.search(page)
+        total = int(count.group(1).replace(",", "")) if count else total
+        for job_id, title, place in jobvite_rows(page):
+            if place or job_id not in found:
+                found[job_id] = {"job_id": job_id, "title": title, "location": place, "url": f"{JOBVITE}/{token}/job/{job_id}", "published": None}
+        number += 1
+    if len(found) < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {total} jobs")
+    return list(found.values())
+
+
+def jobvite_page(token, job_id):
+    return fetch(f"{JOBVITE}/{token}/job/{job_id}", 60).text
+
+
+def jobvite_day(token, job_id):
+    found = re.search(r'"datePosted": *"(\d{4}-\d\d-\d\d)', jobvite_page(token, job_id))
+    return found.group(1) if found else None
+
+
+def jobvite_board(token):
+    return with_dates("jobvite", jobvite_list(token), lambda job_id: jobvite_day(token, job_id))
 
 
 def oracle_api(host, resource, finder, expand=""):
@@ -794,9 +962,12 @@ BOARDS = {
     "myjobs.adp": myjobs_board,
     "paylocity": paylocity_board,
     "csod": csod_board,
+    "gem": gem_board,
+    "successfactors": successfactors_board,
+    "jobvite": jobvite_board,
     "ibm": ibm_board,
 }
-LISTS = {"rippling": rippling_list, "bamboohr": bamboohr_list}
+LISTS = {"rippling": rippling_list, "bamboohr": bamboohr_list, "jobvite": jobvite_list, "successfactors": successfactors_list}
 
 
 def load_watchlist(path=WATCHLIST, discovered=True):

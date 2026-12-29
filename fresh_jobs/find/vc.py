@@ -35,7 +35,7 @@ BOARD_LINKS = [
     ("greenhouse", re.compile(r"greenhouse\.io/(?:v1/boards/|embed/job_(?:board|app)(?:/js)?\?(?:[^\"'\s]*?&)?for=)?([A-Za-z0-9_-]+)", re.I)),
     ("lever", re.compile(r"(?:jobs|api)\.lever\.co/(?:v0/postings/)?([A-Za-z0-9_.-]+)", re.I)),
     ("ashby", re.compile(r"(?:jobs\.ashbyhq\.com|api\.ashbyhq\.com/posting-api/job-board)/([A-Za-z0-9_.%-]+)", re.I)),
-    ("workday", re.compile(r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]+)", re.I)),
+    ("workday", re.compile(r"([a-z0-9_-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]+)", re.I)),
     ("workable", re.compile(r"apply\.workable\.com/(?:api/v\d/(?:widget/)?accounts/)?(?!(?:api|j|view|jobs)(?:[/?#\"']|$))([A-Za-z0-9_-]+)", re.I)),
     ("rippling", re.compile(r"ats\.rippling\.com/(?:[a-z]{2}-[a-z]{2}/)?([A-Za-z0-9_.-]+)/jobs", re.I)),
     ("bamboohr", re.compile(r"(?:^|[^\w.-])(?!www\.)([a-z0-9-]+)\.bamboohr\.com/(?:careers|jobs)", re.I)),
@@ -45,8 +45,12 @@ BOARD_LINKS = [
     ("myjobs.adp", re.compile(r"myjobs\.adp\.com/(?!(?:public|assets|static)/)([A-Za-z0-9_-]+)", re.I)),
     ("paylocity", re.compile(r"recruiting\.paylocity\.com/recruiting/jobs/all/([0-9a-f-]{36})", re.I)),
     ("csod", re.compile(r"(?:^|[^\w.-])([a-z0-9-]+)\.csod\.com/ux/ats/careersite/(\d+)", re.I)),
+    ("gem", re.compile(r"(?:jobs\.gem\.com|api\.gem\.com/job_board/v0)/([A-Za-z0-9_-]+)", re.I)),
+    ("jobvite", re.compile(r"jobs\.jobvite\.com/(?:careers/)?(?!(?:careers|support|__assets__)/)([A-Za-z0-9_-]+)/(?:jobs?|search)\b", re.I)),
+    ("successfactors", re.compile(r"https?://([a-z0-9.-]+)/(?:[^?\s\"']*/)?job/[^?\s\"']+\?ats=successfactors", re.I)),
 ]
-LISTED_LATER = {"csod", "paylocity", "workday", "rippling", "bamboohr", "applytojob", "breezy", "workforcenow", "myjobs.adp"}
+SECOND_WORKDAY = re.compile(r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)", re.I)
+LISTED_LATER = {"gem", "jobvite", "successfactors", "csod", "paylocity", "workday", "rippling", "bamboohr", "applytojob", "breezy", "workforcenow", "myjobs.adp"}
 PAYLOCITY_JOB = re.compile(r"recruiting\.paylocity\.com/recruiting/jobs/details/\d+", re.I)
 ORACLE_LINK = re.compile(r"https?://([a-z0-9.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/(?:[^/]+/)?sites/([^/?#]+)", re.I)
 EIGHTFOLD_LINK = re.compile(r"https?://([a-z0-9.-]+)/careers(?:/job/|\?(?:.*&)?pid=)\d{11,}", re.I)
@@ -106,6 +110,7 @@ def squash(name):
 
 def boards_in(text):
     text = html.unescape(text).replace("\\/", "/").replace("\\u002F", "/")
+    text = SECOND_WORKDAY.sub(r"\2.\1.myworkdayjobs.com/\3", text)
     found = []
     lowered = text.lower()
     for ats, pattern in BOARD_LINKS:
