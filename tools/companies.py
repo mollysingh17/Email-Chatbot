@@ -2,9 +2,10 @@ import hashlib
 import json
 import re
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from typing import Literal
 
 import requests
@@ -17,7 +18,8 @@ from fresh_jobs.find import discover, vc
 from fresh_jobs.find.boards import BOARDS, WORKDAY_PAGE, listed_date, load_watchlist, workday_api, workday_request, workday_session
 from fresh_jobs.store import now
 from shared import runs
-from tools.pages import OFF_LIMITS, PAGE_NOTES, READ_PAGE, is_public, links_on, off_limits, page_text
+from tools.careers import Careers, sum_up, tally
+from tools.pages import OFF_LIMITS, PAGE_NOTES, READ_PAGE, is_public, off_limits, page_text
 
 SOURCE = "discovery agent"
 JOB_BOARDS = ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co", "myworkdayjobs.com"]
@@ -37,7 +39,7 @@ JUDGE_JOBS = 10
 JUDGE_WORKERS = 12
 READ_WORKERS = 12
 LOOK_AGAIN = ("watch", "ok", "new", "no software")
-JUDGED_BOARDS = ("ashby", "greenhouse", "lever", "workday", "workable")
+NOT_JUDGED = ("oracle", "eightfold", "amazon", "ibm")
 WORKDAY_TITLES = ("software engineer", "new grad software", "data engineer", "AI engineer", "developer")
 SOFTWARE = re.compile(r"software|full[ -]?stack|front[ -]?end|back[ -]?end|\bAI\b|\bML\b|machine learning|\bLLM|agentic|(data|analytics) engineer|dev(sec)?ops|site reliability|founding engineer|firmware|embedded (software|systems?|linux|engineer)|avionics|(cloud|platform|infrastructure)\b.*\bengineer|programmer|technical staff|quant"
                       r"|(web|python|java|c\+\+|\.net|sql|applications?|systems?)\b.*\bdeveloper", re.I)
@@ -45,9 +47,8 @@ BUILDER = re.compile(r"engineer|developer|programmer|scientist|technical staff",
 GIG = re.compile(r"(per|each) (accepted |approved |completed )?task\b", re.I)
 NOT_THE_EMPLOYER = re.compile(rf"independent contractor|freelanc|{GIG.pattern}|(on behalf of|for) (one of )?(a|our) (partner|client)|(partner|client) compan(y|ies)", re.I)
 AGENCY = {"type": "object", "properties": {"agency": {"type": "boolean"}, "why": {"type": "string"}}, "required": ["agency", "why"], "additionalProperties": False}
-PROFILE = re.compile(r"/(?:company|companies|startups?|organizations?)/([^/?#]+)/?$", re.I)
-WEBSITE_LABEL = re.compile(r"website|homepage|visit", re.I)
 NO_WEBSITE = "no website listed"
+NEVER_READ = "(boards = '' AND (result = 'nothing found' OR result LIKE 'other: %'))"
 NAME_IN_TITLE = re.compile(r"(?:.* @ |^Job Application for .* at )(.+)$")
 
 
@@ -62,10 +63,6 @@ def judge_version():
     return hashlib.sha256(prompt.encode()).hexdigest()[:8]
 
 
-def tally(reasons):
-    return ", ".join(f"{reason} ({count})" if count > 1 else reason for reason, count in Counter(reasons).most_common())
-
-
 class Companies:
     def __init__(self, db, budget, max_searches=0):
         self.db = db
@@ -74,11 +71,14 @@ class Companies:
         self.max_searches = self.searches_left = max_searches
         self.saved = []
         self.finds = []
+        self.wanted = set()
+        self.not_found = []
         self.pages = {}
         self.notes = {}
-        self.shown = set()
-        self.profiles = {}
+        self.shown = {}
+        self.careers = Careers(self)
         self.visits = {}
+        self.site_locks = defaultdict(Lock)
         self.refused = set()
         self.run_id = None
         self.cutoff = (datetime.now(timezone.utc) - timedelta(days=JUDGE_DAYS)).date().isoformat()
@@ -91,7 +91,7 @@ class Companies:
 
     def known_names(self):
         names = {vc.squash(row["company"]) for row in [*self.db.execute("SELECT company FROM companies"), *load_watchlist(discovered=False)]}
-        return names | {row["key"] for row in self.db.execute("SELECT key FROM vc_companies WHERE result NOT LIKE 'error%'")}
+        return names | {row["key"] for row in self.db.execute(f"SELECT key FROM vc_companies WHERE result NOT LIKE 'error%' AND NOT {NEVER_READ}")}
 
     def remember(self, place):
         self.db.execute("INSERT OR REPLACE INTO agent_pages VALUES (?, ?)", (place, now()))
@@ -105,17 +105,18 @@ class Companies:
         site = vc.host_of(url).removeprefix("www.")
         if off_limits(url) or site in self.refused:
             raise ValueError("this site doesn't allow automated reading")
-        count, last = self.visits.get(site, (0, 0))
-        limit = FEWER_PAGES.get(site, SITE_PAGES)
-        if count >= limit:
-            raise ValueError(f"you already opened {limit} pages on this site, try another source")
-        time.sleep(max(0, last + SITE_PAUSE - time.time()))
-        try:
-            page = requests.get(url, headers=vc.HEADERS, timeout=vc.SITE_TIMEOUT)
-        except (requests.RequestException, ValueError):
-            raise ValueError("the page didn't open")
-        finally:
-            self.visits[site] = count + 1, time.time()
+        with self.site_locks[site]:
+            count, last = self.visits.get(site, (0, 0))
+            limit = FEWER_PAGES.get(site, SITE_PAGES)
+            if count >= limit:
+                raise ValueError(f"you already opened {limit} pages on this site, try another source")
+            time.sleep(max(0, last + SITE_PAUSE - time.time()))
+            try:
+                page = requests.get(url, headers=vc.HEADERS, timeout=vc.SITE_TIMEOUT)
+            except (requests.RequestException, ValueError):
+                raise ValueError("the page didn't open")
+            finally:
+                self.visits[site] = count + 1, time.time()
         if page.status_code in (401, 403, 429):
             self.refused.add(site)
             raise ValueError(f"the site refused (HTTP {page.status_code}), so leave it alone for this run")
@@ -123,6 +124,8 @@ class Companies:
             raise ValueError("this site doesn't allow automated reading")
         if not page.ok or "html" not in page.headers.get("content-type", "html"):
             raise ValueError("the page didn't open")
+        if "charset" not in page.headers.get("content-type", ""):
+            page.encoding = page.apparent_encoding
         self.pages[url] = page
         return page
 
@@ -151,7 +154,7 @@ class Companies:
 
     def read_jobs(self, board):
         ats, token = board["ats"], board["token"]
-        if ats not in JUDGED_BOARDS:
+        if ats in NOT_JUDGED or ats not in BOARDS:
             return True, []
         try:
             jobs = list(self.workday_jobs(token) if ats == "workday" else BOARDS[ats](token))
@@ -160,7 +163,7 @@ class Companies:
             jobs = [job for job in jobs if discover.fits(self.rules, job)]
             if ats == "workday":
                 jobs = [job for job in jobs if job["published"] and self.is_software(job)]
-            jobs = sorted(jobs, key=lambda job: ((job["published"] or "")[:10] >= self.cutoff, self.is_software(job), job["published"] or ""), reverse=True)[:JUDGE_JOBS]
+            jobs = sorted(jobs, key=lambda job: ((job["published"] or "")[:10] >= self.cutoff, vc.squash(job["title"] or "") in self.wanted, self.is_software(job), job["published"] or ""), reverse=True)[:JUDGE_JOBS]
             texts = dict(company_texts(ats, token, [job["job_id"] for job in jobs]))
         except Exception as error:
             print(f"     couldn't read the jobs of {board['company']}: {runs.explain(error)[:100]}", flush=True)
@@ -209,6 +212,11 @@ class Companies:
             judged.append({**job, "verdict": verdict, "reason": reason})
         return judged
 
+    def save_judged(self, job):
+        self.db.execute("INSERT OR REPLACE INTO agent_jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (job["ats"], job["job_id"], job["token"], job["company"], job["title"], job["location"], job["url"], job["published"],
+                         job["verdict"], job["reason"], judge_version(), self.run_id, now()))
+
     def judge_boards(self, boards):
         keys = [(board["ats"], board["token"]) for board in boards]
         with ThreadPoolExecutor(READ_WORKERS) as pool:
@@ -225,9 +233,7 @@ class Companies:
         judged = defaultdict(list)
         for job in self.judge_jobs(recent):
             judged[job["ats"], job["token"]].append(job)
-            self.db.execute("INSERT OR REPLACE INTO agent_jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (job["ats"], job["job_id"], job["token"], job["company"], job["title"], job["location"], job["url"], job["published"],
-                             job["verdict"], job["reason"], judge_version(), self.run_id, now()))
+            self.save_judged(job)
         for key in (key for key in keys if read[key][0] is not None):
             self.db.execute("UPDATE companies SET status = ?, error = ? WHERE ats = ? AND token = ?", (*skipped.get(key, ("watch", None)), *key))
         self.db.commit()
@@ -249,10 +255,7 @@ class Companies:
                 continue
             saved += 1
             jobs = judged[key]
-            kept = [job for job in jobs if job["verdict"] == "keep"]
-            dropped = tally(job["reason"] for job in jobs if job not in kept)
-            titles = "; ".join(f"{job['title']} in {job['location']}" for job in kept)
-            line = f"{name}: {len(kept)} KEPT, {len(jobs) - len(kept)} dropped" + (f". Kept: {titles}" if kept else "") + (f". Dropped: {dropped}" if dropped else "")
+            kept, line = sum_up(name, jobs)
             (lines if jobs else quiet).append(line if jobs else name)
             board_key = (board["ats"], board["token"].lower())
             if board_key not in {each["board"] for each in self.saved}:
@@ -310,37 +313,6 @@ class Companies:
         pages = [f"{result.title}: {result.url}" for result, board in links if not board]
         return "\n".join([f"{len(results)} results, {taken['summary']}. {self.searches_left} searches left.", *taken["lines"], *(["Other pages:"] if pages else []), *pages])
 
-    def remember_profiles(self, place, page):
-        host = vc.host_of(page.url)
-        if host in FEWER_PAGES:
-            return
-        for url, label in links_on(page):
-            slug = PROFILE.search(url.split("?")[0])
-            if slug and vc.host_of(url) == host:
-                self.profiles.setdefault(url.split("?")[0], (place, vc.words(slug[1]), set()))[2].add(vc.squash(label))
-
-    def profile_of(self, name):
-        key, words = vc.squash(name), vc.words(name)
-        same_label = [(url, place) for url, (place, _, labels) in self.profiles.items() if key and key in labels]
-        same_slug = [(url, place) for url, (place, slug, _) in self.profiles.items() if words and slug[:len(words)] == words]
-        return next(iter(same_label + same_slug), None)
-
-    def read_profile(self, name, url):
-        try:
-            page = self.read_page(url)
-        except ValueError:
-            return "", []
-        host, first = vc.host_of(page.url), vc.words(name)[0]
-        website = ""
-        for link, label in links_on(page):
-            site = vc.host_of(link)
-            if site == host or site.endswith("." + host) or vc.NOT_COMPANY.search(site) or vc.OTHER_ATS.search(link) or vc.board_from_link(link) or off_limits(link):
-                continue
-            if (len(first) >= 4 and first in vc.squash(site) or vc.squash(name) in vc.squash(site) or WEBSITE_LABEL.search(label)) and is_public(link):
-                website = link
-                break
-        return website, [board for board in vc.boards_in(page.text) if vc.is_own(name, website, board[1])]
-
     def read_notes(self, place, part, piece):
         if (place, part) not in self.notes:
             message = self.budget.ask("read page", place, max_tokens=16000, output_config={"effort": "low", "format": {"type": "json_schema", "schema": PAGE_NOTES}},
@@ -360,18 +332,18 @@ class Companies:
         runs.note(page_list={"place": place, "part": part, "about": notes["about"], "companies": companies,
                               "links": [{**link, "on_page": link["url"] in piece} for link in notes["links"]]})
 
-    def list_companies(self, notes, piece):
+    def list_companies(self, place, notes, piece):
         flat, real = "".join(re.findall(r"[a-z0-9]+", piece.lower())), {}
         no_website = {row["key"] for row in self.db.execute("SELECT key FROM vc_companies WHERE result = ? AND boards = ''", (NO_WEBSITE,))}
         for company in notes["companies"]:
             key = vc.squash(company["name"])
             if key and key in flat:
                 real.setdefault(key, company)
-        found_now = {key for key, company in real.items() if key in no_website and (company["website"] in piece and company["website"] or self.profile_of(company["name"]))}
-        known = self.known_names() - found_now | self.shown
+        found_now = {key for key, company in real.items() if key in no_website and (company["website"] in piece and company["website"] or self.careers.profile_of(company["name"]))}
+        known = self.known_names() - found_now | self.shown.keys()
         new = {key: company for key, company in real.items() if key not in known}
         page = dict(list(new.items())[:LISTED])
-        self.shown |= set(page)
+        self.shown |= dict.fromkeys(page, place)
         lines = [f"About the page: {notes['about'][:300]}", f"It names {len(real)} companies, {len(new)} new to us."]
         if page:
             more = f" The first {len(page)}, open the same part again for the next ones." if len(new) > len(page) else ""
@@ -390,7 +362,7 @@ class Companies:
         parts = max(1, -(-len(text) // size))
         piece = text[(part - 1) * size:part * size] if part > 0 else ""
         notes = self.read_notes(place, part, piece) if len(piece) > SHORT_PAGE and not full_text else None
-        shown = self.list_companies(notes, piece) if notes else [piece[:PAGE_CHARS] or "No text here. The page may only work in a real browser."]
+        shown = self.list_companies(place, notes, piece) if notes else [piece[:PAGE_CHARS] or "No text here. The page may only work in a real browser."]
         return "\n".join([f"Part {part} of {parts}, {taken['summary']}.", *taken["lines"], *shown])
 
     def open_page(self, url: str, part: int = 1, full_text: bool = False) -> str:
@@ -404,11 +376,12 @@ class Companies:
         page = self.read_page(url)
         taken = self.take_in(vc.boards_in(page.url + " " + page.text), url)
         self.remember(url)
-        self.remember_profiles(url, page)
+        if vc.host_of(page.url) not in FEWER_PAGES:
+            self.careers.remember_profiles(url, page)
         return self.show_page(url, page_text(page), part, full_text, taken)
 
     def investigate(self, companies: list[Company], found_on: str) -> str:
-        """Researches companies: finds each one's careers page and job board, then tests and saves the board.
+        """Researches companies: finds each one's job board, then tests and saves it. Without a job board, it reads the jobs on the company's own careers page.
 
         Args:
             companies: Up to 10 companies, each with its name, and its website if a page shows it.
@@ -418,16 +391,16 @@ class Companies:
         for company in companies[:MAX_COMPANIES]:
             key = vc.squash(company.name)
             board = next((row for row in self.db.execute("SELECT company, ats, status FROM companies") if key and vc.squash(row["company"]) == key), None)
-            before = self.db.execute("SELECT result FROM vc_companies WHERE key = ? AND result NOT LIKE 'error%'", (key,)).fetchone()
-            profile = None if company.website else self.profile_of(company.name)
-            if before and before["result"] == NO_WEBSITE and (company.website or profile):
-                before = None
+            before = self.db.execute(f"SELECT website, result, {NEVER_READ} AS never_read FROM vc_companies WHERE key = ? AND result NOT LIKE 'error%'", (key,)).fetchone()
+            profile = None if company.website else self.careers.profile_of(company.name)
+            if before and (before["never_read"] or before["result"] == NO_WEBSITE and (company.website or profile)):
+                company.website, before = company.website or before["website"] or "", None
             if not key or company.website and (not is_public(company.website) or off_limits(company.website)):
                 lines.append(f"{company.name}: that isn't its own website, leave it empty if unknown")
             elif board or before:
                 lines.append(f"{company.name}: already known, " + (f"{board['ats']} board, {board['status']}" if board else before["result"]))
             else:
-                website, boards = self.read_profile(company.name, profile[0]) if profile else (company.website, [])
+                website, boards = self.careers.read_profile(company.name, profile[0]) if profile and not company.website else (company.website, [])
                 looked_up = {"name": company.name, "url": website, "vcs": [SOURCE]}
                 if boards:
                     found_boards += 1
@@ -438,13 +411,19 @@ class Companies:
                     todo.append(looked_up)
         with ThreadPoolExecutor(MAX_COMPANIES) as pool:
             results = list(pool.map(vc.check_company, todo))
+            read = list(pool.map(self.careers.look_up, results))
+        own = {company["name"]: found for (company, *_), found in zip(results, read) if found}
+        results = [(company, website, f"own page: read {own[company['name']][0]}" if company["name"] in own else result, found) for company, website, result, found in results]
         known = self.known_boards()
         discover.save_lookups(self.db, results)
         for company, website, result, found in results:
+            if company["name"] in own:
+                lines.append(self.careers.judge(company["name"], *own[company["name"]], self.shown.get(vc.squash(company["name"]), found_on)))
+                continue
             new = [(ats, token) for ats, token, _ in found if (ats, token.lower()) not in known]
             rows = [dict(self.db.execute("SELECT ats, token, company FROM companies WHERE ats = ? AND lower(token) = lower(?)", board).fetchone()) for board in new]
             known.update({(ats, token.lower()): "new" for ats, token in new})
-            lines += (self.test_boards(rows, found_on)[0] if rows else []) or [f"{company['name']}: " + ("we already read its board" if found else f"no board we can read ({result})")]
+            lines += (self.test_boards(rows, self.shown.get(vc.squash(company["name"]), found_on))[0] if rows else []) or [f"{company['name']}: " + ("we already read its board" if found else f"no board we can read ({result})")]
         if len(companies) > MAX_COMPANIES:
             lines.append(f"Only the first {MAX_COMPANIES} were done, send the rest again.")
         return "\n".join([f"{len(todo) + found_boards} companies researched", *lines])
@@ -501,4 +480,6 @@ class Companies:
     def show_kept(self):
         jobs = [job for board in self.saved for job in board["kept"]]
         print(f"\n{len(jobs)} jobs you could apply to:" if jobs else "\nNo jobs passed the judge this time.")
-        print("\n".join(f"  {job['company']}: {job['title']}, {job['location']}, posted {job['published'][:10]}\n    {job['url']}" for job in jobs))
+        print("\n".join(f"  {job['company']}: {job['title']}, {job['location'] or 'place not listed'}, {'posted ' + job['published'][:10] if job['published'] else 'no date listed'}\n    {job['url']}" for job in jobs))
+        if self.not_found:
+            print("\nFrom your job emails, but no fitting job was found on the company's own pages, so open the email for these:\n" + "\n".join(f"  {line}" for line in self.not_found))

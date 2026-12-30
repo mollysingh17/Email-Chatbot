@@ -9,7 +9,9 @@ from fresh_jobs.find import discover, vc
 from fresh_jobs.store import connect, now
 from shared import runs
 from shared.show_runs import get_run, get_steps
+from tools.careers import OWN_PAGE
 from tools.companies import JUDGE_DAYS, SITE_PAGES, SOURCE, Companies, judge_version, tally
+from tools.places import Places
 from tools.server import Toolbox, build
 
 GOAL = "Find new grad and junior software, AI, data and forward deployed engineer jobs in New York, San Francisco, Los Angeles, San Diego, Chicago or the Washington DC area, at companies we don't have yet."
@@ -32,7 +34,7 @@ No IT or cybersecurity jobs anywhere. Jobs that need a security clearance are fi
 How to work:
 - Before each tool call, say in one short sentence what you are trying and why.
 - Your score is the number of kept jobs, not boards. The tools test every new board, and a judge reads its newest fitting jobs from the last {JUDGE_DAYS} days. Kept means they can apply. Dropped comes with the reason. A kept job in one of the best places is worth more than one elsewhere.
-- You decide where to look. free_list, hacker_news, find_repos and read_repo cost almost nothing, so use them before search_web, which costs the most.
+- You decide where to look. job_emails, free_list, hacker_news, find_repos and read_repo cost almost nothing, so use them before search_web, which costs the most.
 - Go back to the sources that led to kept jobs before, and also try one place you haven't used. Use a tool again with the same input while it still brings kept jobs, and move on when it stops.
 - Don't repeat past searches. Search the web for what the other tools can't give you: funding news, directories and newsletters in one city, investors' lists.
 - When jobs keep getting dropped for the same reason, look somewhere else, such as places with junior or newly posted jobs.
@@ -126,9 +128,10 @@ def explore(db, goal, searches=SEARCHES, model="sonnet", limit=None):
 
 def finish(db, companies, run, model):
     saved, cost = companies.saved, companies.budget.cost
+    boards = [board for board in saved if board["board"][0] != OWN_PAGE]
     used = companies.max_searches - companies.searches_left
     kept = sum(len(board["kept"]) for board in saved)
-    run.note(searches=used, boards_saved=len(saved), finds_saved=len(companies.finds), jobs_judged=sum(board["judged"] for board in saved),
+    run.note(searches=used, boards_saved=len(boards), own_pages=len(saved) - len(boards), finds_saved=len(companies.finds), jobs_judged=sum(board["judged"] for board in saved),
              jobs_kept=kept, total_cost=round(cost, 4), judge_version=judge_version(), background=bool(BACKGROUND))
     db.executemany("INSERT INTO agent_results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                    [(*board["board"], board["source"], board["judged"], len(board["kept"]), model, run.id, now()) for board in saved])
@@ -136,10 +139,10 @@ def finish(db, companies, run, model):
     print("\nWhere it looked:")
     for source in dict.fromkeys(board["source"] for board in saved):
         mine = [board for board in saved if board["source"] == source]
-        print(f"  {source}: {sum(len(board['kept']) for board in mine)} kept of {sum(board['judged'] for board in mine)} judged, {len(mine)} new boards")
+        print(f"  {source}: {sum(len(board['kept']) for board in mine)} kept of {sum(board['judged'] for board in mine)} judged, {len(mine)} companies")
     print("".join(f"  Saved {find}\n" for find in companies.finds), end="")
     companies.show_kept()
-    print(f"\n{kept} jobs kept, {len(saved)} new boards in your sync, {len(companies.finds)} places saved, {used} web searches, about ${cost:.2f}")
+    print(f"\n{kept} jobs kept, {len(boards)} new boards in your sync, {len(saved) - len(boards)} companies' own pages with jobs to judge, {len(companies.finds)} places saved, {used} web searches, about ${cost:.2f}")
 
 
 def look(db, names):
@@ -150,9 +153,25 @@ def look(db, names):
         companies.run_id = run.id
         print("\n" + "\n".join(f"  {line}" for line in companies.look(names)))
         companies.show_kept()
-        new = [board for board in companies.saved if "known" not in board]
+        new = [board for board in companies.saved if "known" not in board and board["board"][0] != OWN_PAGE]
         run.note(companies=len(names), boards_saved=len(new), jobs_kept=sum(len(board["kept"]) for board in companies.saved), total_cost=round(companies.budget.cost, 4))
         print(f"\n{len(new)} new boards in your sync, about ${companies.budget.cost:.2f}")
+
+
+def emails(db):
+    make_tables(db)
+    companies = Companies(db, Budget())
+    places = Places(companies)
+    print("Looking up the companies in your job emails")
+    with runs.run("agents", "job emails") as run:
+        companies.run_id = run.id
+        try:
+            left = 1
+            while left:
+                text, left = places.look_up_emails()
+                print("\n" + text, flush=True)
+        finally:
+            finish(db, companies, run, "none")
 
 
 def rescore(db):
@@ -205,11 +224,14 @@ def main():
     options.add_argument("--model", choices=list(MODELS), default="sonnet")
     options.add_argument("--limit", type=float)
     options.add_argument("--look", metavar="COMPANIES", help='names or websites with commas between them, such as "Acme, beta.ai"')
+    options.add_argument("--emails", action="store_true", help="looks up the companies in the job alerts your tracker saved")
     options.add_argument("--rescore", action="store_true")
     options.add_argument("--pages", type=int, metavar="RUN", help="shows what Haiku listed on each web page in that run")
     options = options.parse_args()
     if options.pages:
         show_pages(options.pages)
+    elif options.emails:
+        emails(connect())
     elif options.rescore:
         rescore(connect())
     elif options.look:

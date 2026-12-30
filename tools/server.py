@@ -37,7 +37,7 @@ def one_at_a_time(tool):
 def build(agent, companies):
     places = Places(companies)
     every = {tool.__name__: tool for tool in (
-        places.free_list, places.hacker_news, places.find_repos, places.read_repo,
+        places.job_emails, places.free_list, places.hacker_news, places.find_repos, places.read_repo,
         companies.search_web, companies.open_page, companies.investigate, companies.save_find)}
     server = MCPServer(agent, log_level="ERROR")
     for name in allowed_tools(agent):

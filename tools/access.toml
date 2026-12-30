@@ -1,2 +1,2 @@
 [discovery]
-tools = ["free_list", "hacker_news", "find_repos", "read_repo", "search_web", "open_page", "investigate", "save_find"]
+tools = ["job_emails", "free_list", "hacker_news", "find_repos", "read_repo", "search_web", "open_page", "investigate", "save_find"]

@@ -1,15 +1,22 @@
 import csv
 import html
 import io
+import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import requests
 
 from fresh_jobs.choose.filters import check_location, check_title
-from fresh_jobs.find import vc
-from tools.companies import BUILDER, LISTED, SOFTWARE, off_limits, page_text
+from fresh_jobs.find import discover, vc
+from fresh_jobs.find.boards import load_watchlist
+from shared import runs
+from tools.careers import ELSEWHERE, NOT_LISTED
+from tools.careers import LISTED as LISTED_THERE
+from tools.companies import BUILDER, LISTED, MAX_COMPANIES, SOFTWARE, Company, off_limits, page_text
+from tracker import state
 
 SWE_JOB_LISTS = "https://swejoblists.com/download/jobs.csv"
 FAST_AI_JOBS = "https://www.fastaijobs.com/data/companies.json"
@@ -22,6 +29,12 @@ HIRING_DAYS = 90
 REPO_DAYS = 60
 REPOS = 15
 UNKNOWN = 9
+EMAIL_SITES = {"linkedin.com": "LinkedIn", "glassdoor.com": "Glassdoor", "builtin.com": "Built In", "hi.wellfound.com": "Wellfound"}
+NAME_ENDINGS = {"inc", "corp", "corporation", "llc", "ltd", "limited", "co", "company", "technology", "technologies"}
+OTHER_NAMES = {"amazonwebservices": "amazon", "amazoncom": "amazon", "amazoncomservices": "amazon", "aws": "amazon"}
+AI_TRAINING = {"dataannotation", "afterquery", "opentrain", "opentrainai"}
+AI_TRAINER = re.compile(r"\bAI trainer\b", re.I)
+NOT_THERE = {NOT_LISTED: " (we didn't see the job there, so it may be closed)", ELSEWHERE: " (its jobs are on a site we can't read, so use the link above)", LISTED_THERE: ""}
 REPO_NAME = re.compile(r"(?:https?://github\.com/)?([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 REPO_LINK = re.compile(r"\]\((?!https?:|mailto:|#)\.?/?")
 LAUNCH = re.compile(r"Launch HN: (.+?)(?: \(YC \w+\))? [–—-] (.+)")
@@ -39,10 +52,19 @@ def own_site(links):
                  and not vc.NOT_COMPANY.search(vc.host_of(link)) and not BIG_SITES.search(vc.host_of(link))), "")
 
 
+def short_name(name):
+    parts = vc.words(name)
+    while len(parts) > 1 and parts[-1] in NAME_ENDINGS:
+        parts.pop()
+    short = "".join(parts)
+    return OTHER_NAMES.get(short, short)
+
+
 class Places:
     def __init__(self, companies):
         self.companies = companies
         self.read = {}
+        self.sites = None
 
     def get(self, url, **options):
         asked = url, str(options)
@@ -67,13 +89,13 @@ class Places:
         boards = {(ats, token.lower()): (ats, token) for entry in entries for ats, token in entry["boards"]}
         names = {(ats, token.lower()): entry["name"] for entry in reversed(entries) for ats, token in entry["boards"]}
         taken = self.companies.take_in(list(boards.values()), source, names)
-        known = self.companies.known_names() | self.companies.shown
+        known = self.companies.known_names() | self.companies.shown.keys()
         others = {}
         for entry in entries:
             if not entry["boards"] and vc.squash(entry["name"]) not in known:
                 others.setdefault(vc.squash(entry["name"]), entry)
         page = dict(list(others.items())[:LISTED])
-        self.companies.shown |= set(page)
+        self.companies.shown |= dict.fromkeys(page, source)
         self.companies.remember(source)
         lines = [f"Source: {source}. {taken['summary']}.", *taken["lines"]]
         if page:
@@ -192,3 +214,94 @@ class Places:
         self.companies.remember(source)
         text = REPO_LINK.sub(f"](https://github.com/{name[1]}/blob/HEAD/", page_text(page))
         return f"Source: {source}. " + self.companies.show_page(source, text, part, full_text, taken)
+
+    def website_of(self, name):
+        if self.sites is None:
+            self.sites = {}
+            for read in (lambda: self.get(FAST_AI_JOBS).json()["companies"], lambda: json.loads(vc.fetch_vc(vc.VCS["y combinator"][0]))):
+                try:
+                    self.sites |= {vc.squash(company["name"]): company["website"] for company in read() if company.get("website")}
+                except (requests.RequestException, ValueError):
+                    continue
+        return self.sites.get(vc.squash(name), "")
+
+    def job_emails(self) -> str:
+        """Takes the next new companies from the person's own job alert emails, finds their job boards or careers pages and judges their jobs. Use it again for the next ones."""
+        return self.look_up_emails()[0]
+
+    def look_up_emails(self):
+        db = state.connect()
+        try:
+            waiting = state.waiting_alert_jobs(db)
+            known, new, done = self.companies.known_names(), {}, []
+            in_sync = {short_name(row["company"]): row["company"] for row in load_watchlist()}
+            same, training = {}, 0
+            for job in waiting:
+                key = vc.squash(job["company"])
+                if key in AI_TRAINING or AI_TRAINER.search(job["title"]):
+                    training += 1
+                    done.append(job)
+                    continue
+                fits = discover.fits(self.companies.rules, {"title": job["title"], "location": job["place"]})
+                if key and key not in known and fits and short_name(job["company"]) in in_sync:
+                    same[job["company"]] = in_sync[short_name(job["company"])]
+                    done.append(job)
+                elif key and key not in known and fits:
+                    new.setdefault(key, []).append(job)
+                else:
+                    done.append(job)
+            state.mark_alert_jobs(db, done)
+            batch = dict(list(new.items())[:MAX_COMPANIES])
+            skipped = "".join(f"\nSkipped {name}, your sync already has it as {ours}" for name, ours in same.items())
+            skipped += f"\nSkipped {training} AI training jobs" if training else ""
+            if not batch:
+                return f"{len(waiting)} jobs waiting from job emails, none at a new company that fits.{skipped}", 0
+            for key, jobs in batch.items():
+                source = f"{EMAIL_SITES.get(jobs[0]['sender'].lower().split('@')[1], 'job')} emails"
+                self.companies.shown[key] = source
+                self.companies.wanted |= {vc.squash(job["title"]) for job in jobs}
+                self.companies.remember(source)
+            websites = {key: self.website_of(jobs[0]["company"]) for key, jobs in batch.items()}
+            sites, lines = self.find_sites({key: jobs for key, jobs in batch.items() if not websites[key]})
+            companies = [Company(name=jobs[0]["company"], website=websites[key] or sites[key][0]) for key, jobs in batch.items()]
+            lines.append(self.companies.investigate(companies, "job emails"))
+            lines = "\n".join(lines)
+            self.keep_not_found(batch, sites)
+            state.mark_alert_jobs(db, [job for jobs in batch.values() for job in jobs])
+        finally:
+            db.close()
+        left = len(new) - len(batch)
+        return f"{len(waiting)} jobs waiting from job emails, {len(new)} new companies that fit, {left} left after these.{skipped}\n{lines}", left
+
+    def find_site(self, jobs):
+        name = jobs[0]["company"]
+        try:
+            return self.companies.careers.find_site(name, jobs)
+        except Exception as error:
+            print(f"     couldn't look for the website of {name}: {runs.explain(error)[:100]}", flush=True)
+            return "", NOT_LISTED
+
+    def find_sites(self, batch):
+        if not batch:
+            return {}, []
+        with ThreadPoolExecutor(MAX_COMPANIES) as pool:
+            sites = dict(zip(batch, pool.map(self.find_site, batch.values())))
+        found = [batch[key][0]["company"] for key, (url, _) in sites.items() if url]
+        lines = [f"Found by trying likely addresses: {', '.join(found)}"] if found else []
+        return sites, lines
+
+    def keep_not_found(self, batch, sites):
+        read = {vc.squash(board["name"]) for board in self.companies.saved if board["judged"]}
+        agencies = {vc.squash(row["company"]) for row in self.companies.db.execute("SELECT company FROM companies WHERE status = 'agency'")}
+        for key, jobs in batch.items():
+            if key not in read | agencies:
+                titles = {}
+                for job in jobs:
+                    title = vc.squash(job["title"]), job["place"]
+                    if title not in titles or job["link"] and not titles[title]["link"]:
+                        titles[title] = job
+                lines = [f"{job['title']}, {job['place'] or 'place not listed'}" + (f"\n      {job['link']}" if job["link"] else "") for job in titles.values()]
+                url, listed = sites.get(key, ("", NOT_LISTED))
+                if url:
+                    lines.append(f"its own site: {url}" + NOT_THERE[listed])
+                self.companies.not_found.append("\n    ".join([f"{jobs[0]['company']} ({self.companies.shown[key]}, {jobs[0]['email_date']})", *lines]))

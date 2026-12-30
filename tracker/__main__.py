@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from email.message import EmailMessage
 from tracker import state
 from tracker.gmail import fetch_recent_emails
-from tracker.classify import classify, might_be_application_update, MODEL, uses_claude
+from tracker.classify import classify, is_job_alert, might_be_application_update, read_alert, MODEL, uses_claude
 from tracker.rules import find_row, decide
 from tracker.notion_store import list_applications, update_status, create_application
 
@@ -21,6 +21,15 @@ def check_model():
         raise SystemExit("Ollama is not running. Open the Ollama app and try again.")
 
 
+def collect_alert(db, email, dry_run):
+    jobs = read_alert(email)
+    print(f"ALERT   {len(jobs)} jobs in: {email['subject'].strip()[:60]}")
+    for job in jobs:
+        print(f"        {job['title']} | {job['company']} | {job['place'] or '(no place)'} | {job['link'] or '(no link)'}")
+    if not dry_run:
+        state.save_alert(db, email, jobs)
+
+
 def run(days, dry_run):
     check_model()
     db = state.connect()
@@ -30,14 +39,24 @@ def run(days, dry_run):
 
     waiting = {p["page_id"]: p["new_status"] for p in state.pending_proposals(db)
                if p["page_id"] and p["new_status"]}
-    counts = {"skipped": 0, "filtered": 0, "auto": 0, "review": 0, "ignore": 0, "error": 0}
+    counts = {"skipped": 0, "filtered": 0, "auto": 0, "review": 0, "ignore": 0, "alert": 0, "error": 0}
     print(f"Model: {MODEL} | {len(emails)} emails from the last {days} days"
           f"{' | DRY RUN, nothing will be saved' if dry_run else ''}\n")
 
     for e in emails:
         mid = e["message_id"]
-        if not mid or state.already_processed(db, mid):
+        alert = is_job_alert(e)
+        if not mid or (state.alert_saved(db, mid) if alert else state.already_processed(db, mid)):
             counts["skipped"] += 1
+            continue
+
+        if alert:
+            try:
+                collect_alert(db, e, dry_run)
+                counts["alert"] += 1
+            except Exception as err:
+                counts["error"] += 1
+                print(f"ERROR   {e['subject'][:60]}\n        {err} (will retry next run)")
             continue
 
         if not might_be_application_update(e):

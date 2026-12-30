@@ -41,7 +41,20 @@ def connect():
             source TEXT,
             message_id TEXT
         );
+        CREATE TABLE IF NOT EXISTS alert_jobs (
+            message_id TEXT,
+            sender TEXT,
+            email_date TEXT,
+            title TEXT,
+            company TEXT,
+            place TEXT,
+            looked_at TEXT,
+            PRIMARY KEY (message_id, title, company, place)
+        );
     """)
+    if "link" not in {column["name"] for column in db.execute("PRAGMA table_info(alert_jobs)")}:
+        db.execute("ALTER TABLE alert_jobs ADD COLUMN link TEXT")
+        db.commit()
     return db
 
 
@@ -56,6 +69,30 @@ def already_processed(db, message_id):
 def mark_processed(db, message_id, subject, category, action, reason):
     db.execute("INSERT OR REPLACE INTO processed VALUES (?, ?, ?, ?, ?, ?)",
                (message_id, now(), subject, category, action, reason))
+    db.commit()
+
+
+def alert_saved(db, message_id):
+    return db.execute("SELECT 1 FROM processed WHERE message_id = ? AND action = 'alert' "
+                      "AND NOT EXISTS (SELECT 1 FROM alert_jobs WHERE message_id = processed.message_id AND link IS NULL)",
+                      (message_id,)).fetchone() is not None
+
+
+def save_alert(db, email, jobs):
+    db.execute("UPDATE alert_jobs SET link = '' WHERE message_id = ? AND link IS NULL", (email["message_id"],))
+    db.executemany("INSERT INTO alert_jobs (message_id, sender, email_date, title, company, place, link) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                   "ON CONFLICT DO UPDATE SET link = excluded.link",
+                   [(email["message_id"], email["sender"], email["date"].date().isoformat(), job["title"], job["company"], job["place"], job["link"])
+                    for job in jobs])
+    mark_processed(db, email["message_id"], email["subject"], "job_alert", "alert", f"{len(jobs)} jobs saved")
+
+
+def waiting_alert_jobs(db):
+    return db.execute("SELECT rowid, * FROM alert_jobs WHERE looked_at IS NULL ORDER BY email_date DESC, rowid").fetchall()
+
+
+def mark_alert_jobs(db, jobs):
+    db.executemany("UPDATE alert_jobs SET looked_at = ? WHERE rowid = ?", [(now(), job["rowid"]) for job in jobs])
     db.commit()
 
 
