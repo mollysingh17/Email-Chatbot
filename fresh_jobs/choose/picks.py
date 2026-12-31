@@ -49,28 +49,44 @@ def too_old(job, cutoff):
     return bool(job["date_key"]) and job["date_key"] < cutoff
 
 
-def open_jobs(db):
-    watched = {row["company"] for row in load_watchlist()}
-    rows = db.execute("SELECT * FROM jobs WHERE closed_at IS NULL")
+def watched_companies():
+    return {row["company"] for row in load_watchlist()}
+
+
+def count_open(db):
+    rows = db.execute("SELECT company, COUNT(*) AS jobs FROM jobs WHERE closed_at IS NULL GROUP BY company")
+    watched = watched_companies()
+    return sum(row["jobs"] for row in rows if row["company"] in watched)
+
+
+def open_jobs(db, posted_since=None):
+    watched = watched_companies()
+    query = "SELECT * FROM jobs WHERE closed_at IS NULL"
+    if posted_since:
+        query += """ AND posted_note IS NOT '30+ days'
+            AND (published IS NULL OR published = '' OR substr(published, 1, 10) >= ?)"""
+    rows = db.execute(query, [posted_since] if posted_since else [])
     return [dict(row) for row in rows if row["company"] in watched]
 
 
-def checked_jobs(db):
+def checked_jobs(db, with_old=False):
     rules = load_rules()
     first_sync = first_syncs(db)
     cutoff = since_cutoff()
-    jobs = open_jobs(db)
+    jobs = open_jobs(db) if with_old else open_jobs(db, cutoff)
+    recent = []
     for job in jobs:
         job["date_key"], job["date_label"] = job_date(job, first_sync)
         if too_old(job, cutoff):
             job["check"] = {"verdict": "drop", "reason": f"older than {since_text()}", "area": "", "rank": 99, "early": False}
         else:
             job["check"] = classify(rules, job)
-    old = sum(1 for job in jobs if job["check"]["reason"] == f"older than {since_text()}")
-    verdicts = Counter(job["check"]["verdict"] for job in jobs)
-    runs.note(open_jobs=len(jobs), too_old=old, dropped_by_rules=verdicts["drop"] - old,
+            recent.append(job)
+    total = len(jobs) if with_old else count_open(db)
+    verdicts = Counter(job["check"]["verdict"] for job in recent)
+    runs.note(open_jobs=total, too_old=total - len(recent), dropped_by_rules=verdicts["drop"],
               flagged_for_ai=verdicts["flag"], kept_by_rules=verdicts["keep"])
-    return jobs
+    return jobs if with_old else recent
 
 
 def final_picks(db):

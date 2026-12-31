@@ -151,7 +151,7 @@ def line(job):
 
 def review():
     db = connect()
-    jobs = checked_jobs(db)
+    jobs = checked_jobs(db, with_old=True)
     jobs.sort(key=lambda j: j["date_key"], reverse=True)
     jobs.sort(key=lambda j: (j["check"]["rank"], not j["check"]["early"]))
     for job in jobs:
