@@ -7,7 +7,7 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import GEM, WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, applytojob_feed, ashby_page, bamboohr_job, csod_list, get, ibm_list, jobvite_page, load_watchlist, myjobs_list, oracle_api, pause, paylocity_page, rippling_job, successfactors_jobs, workday_api, workday_request, workday_session
+from fresh_jobs.find.boards import GEM, WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, apple_page, applytojob_feed, ashby_page, bamboohr_job, careersite_job, csod_list, get, google_job, ibm_list, jobvite_page, load_watchlist, myjobs_list, oracle_api, pause, paylocity_page, rippling_job, successfactors_jobs, tiktok_list, workday_api, workday_request, workday_session
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description
@@ -19,6 +19,7 @@ TAG = re.compile(r"<[^>]+>")
 BREAK = re.compile(r"<\s*(br|/p|/li|/h[1-6]|/div|/ul)\s*/?>", re.I)
 BULLET = re.compile(r"<\s*li[^>]*>", re.I)
 SPACES = re.compile(r"[ \t\u00a0]+")
+PICTURE = re.compile(r"\[?data:image/[^\]\s]*\]?")
 BLANKS = re.compile(r"\n{3,}")
 US_COUNTRIES = {"united states of america", "united states", "puerto rico", "guam"}
 
@@ -44,7 +45,7 @@ def lever_text(token, job_id):
         parts.append(block.get("text") or "")
         parts.append(to_text(block.get("content")))
     parts.append(job.get("additionalPlain") or "")
-    return "\n\n".join(p.strip() for p in parts if p and p.strip())[:MAX_CHARS]
+    return PICTURE.sub("", "\n\n".join(p.strip() for p in parts if p and p.strip())).strip()[:MAX_CHARS]
 
 
 def ashby_page_text(token, job_id):
@@ -62,7 +63,7 @@ def ashby_texts(token):
             raise
         return None
     return {
-        job["id"]: (job.get("descriptionPlain") or to_text(job.get("descriptionHtml")))[:MAX_CHARS]
+        job["id"]: PICTURE.sub("", job.get("descriptionPlain") or to_text(job.get("descriptionHtml"))).strip()[:MAX_CHARS]
         for job in data.get("jobs", [])
     }
 
@@ -131,6 +132,26 @@ def ibm_texts(country):
 
 
 @lru_cache(maxsize=None)
+def google_text(sitemap, job_id):
+    job = google_job(job_id)
+    return to_text("<p>".join(part[1] for part in (job[10], job[3], job[4]) if part))
+
+
+def apple_text(country, job_id):
+    job = apple_page(f"details/{job_id}")["jobDetails"]["jobsData"]
+    parts = [job.get("jobSummary"), job.get("description"), "Minimum qualifications", job.get("minimumQualifications"),
+             "Preferred qualifications", job.get("preferredQualifications")]
+    return to_text("\n\n".join(part for part in parts if part))
+
+
+def tiktok_texts(token):
+    return {number: to_text(f"{job['description']}\n\nQualifications\n{job['requirement']}") for number, job in tiktok_list(token).items()}
+
+
+def careersite_text(sitemap, job_id):
+    return to_text(html.unescape(careersite_job(job_id)["description"]))
+
+
 def cities_in(country):
     world = geonamescache.GeonamesCache()
     codes = {c["iso"] for c in world.get_countries().values() if plain(c["name"]) == plain(country)}
@@ -213,7 +234,8 @@ def company_texts(ats, token, job_ids):
         yield from workday_texts(token, job_ids)
         return
     whole_board = {"ashby": ashby_texts, "workable": workable_texts, "applytojob": applytojob_texts,
-                   "breezy": breezy_texts, "myjobs.adp": myjobs_texts, "csod": csod_texts, "gem": gem_texts, "successfactors": successfactors_texts, "ibm": ibm_texts}.get(ats)
+                   "breezy": breezy_texts, "myjobs.adp": myjobs_texts, "csod": csod_texts, "gem": gem_texts, "successfactors": successfactors_texts, "ibm": ibm_texts,
+                   "tiktok": tiktok_texts}.get(ats)
     texts = whole_board(token) if whole_board else None
     if texts is not None:
         for job_id in job_ids:
@@ -222,7 +244,7 @@ def company_texts(ats, token, job_ids):
     fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text,
              "eightfold": eightfold_text, "amazon": amazon_text, "rippling": rippling_text,
              "bamboohr": bamboohr_text, "workforcenow": workforcenow_text, "paylocity": paylocity_text,
-             "jobvite": jobvite_text}.get(ats)
+             "jobvite": jobvite_text, "apple": apple_text, "google": google_text, "careersite": careersite_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")
@@ -254,6 +276,10 @@ def describe():
     todo = [j for j in dated if not j["description"]]
     todo += [j for j in dated if j["description"] and j["country"] is None
              and j["ats"].strip().lower() == "workday" and j["desc_verdict"] != "drop"]
+    pictures = {j["job_id"] for j in dated if PICTURE.search(j["description"] or "")}
+    todo += [j for j in dated if j["job_id"] in pictures and j not in todo]
+    if pictures:
+        print(f"{len(pictures)} saved descriptions have a pasted picture, getting their real text")
     if waiting:
         print(f"{waiting} flagged jobs still need the AI, run sort first to include them")
     if not todo:
@@ -305,6 +331,9 @@ def describe():
                         reasons[job_id] = "empty description"
                         continue
                     save_description(db, lookup[job_id], text, country)
+                    if job_id in pictures:
+                        db.execute("UPDATE jobs SET desc_verdict = NULL, desc_reason = NULL, desc_facts = NULL, desc_model = NULL, "
+                                   "desc_at = NULL WHERE ats = ? AND job_id = ?", (lookup[job_id]["ats"], job_id))
                     abroad += country not in ("", "US")
                     got.add(job_id)
                 if error:

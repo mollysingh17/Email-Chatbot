@@ -48,6 +48,17 @@ ESTIMATED = "around"
 ONE_DOWNLOAD = Lock()
 SUCCESSFACTORS_DAY = re.compile(r'lang="[a-z]{2}-(US|GB)" class="rtltextaligneligible">\s*(\d{1,2})/(\d{1,2})/(\d{2,4})\s*<')
 SUCCESSFACTORS_TAGS = "{http://base.google.com/ns/1.0}"
+GOOGLE = "https://www.google.com/about/careers/applications/jobs/results/"
+GOOGLE_DATA = re.compile(r"AF_initDataCallback\(\{key: 'ds:0'.*?data:(.*?), sideChannel", re.S)
+GOOGLE_LINK = re.compile(r"/jobs/results/(\d+)-([^/<]*)")
+APPLE = "https://jobs.apple.com/en-us"
+APPLE_DATA = re.compile(r'__staticRouterHydrationData = JSON\.parse\("(.*?)"\);', re.S)
+APPLE_PAGE = 20
+APPLE_TRIES = 4
+APPLE_WAIT = 10
+TIKTOK_PAGE = 100
+JOB_DATA = re.compile(r"application/ld[^>]*json[^>]*>\s*")
+JOB_LINK = re.compile(r"/jobs?/[^/]+")
 CSOD_PAGE = 1000
 IBM_SEARCH = "https://www-api.ibm.com/search/api/v2"
 IBM_PAGE = 100
@@ -556,6 +567,149 @@ def jobvite_board(token):
     return with_dates("jobvite", jobvite_list(token), lambda job_id: jobvite_day(token, job_id))
 
 
+def google_job(job_id):
+    data = json.loads(GOOGLE_DATA.search(fetch(f"{GOOGLE}{job_id}", 60).text).group(1))
+    if not data or not data[0]:
+        raise ValueError("not on the board anymore")
+    return data[0]
+
+
+def google_facts(job_id):
+    job = google_job(job_id)
+    return job[1], all_places(None, [place[0] for place in job[9] or []]), to_iso(job[12][0] * 1000)
+
+
+def google_board(sitemap):
+    links = dict(GOOGLE_LINK.findall(fetch(sitemap, 60).text))
+    yield from sitemap_jobs("google", "", {number: (words.replace("-", " "), f"{GOOGLE}{number}") for number, words in links.items()}, google_facts)
+
+
+def apple_page(path):
+    for left in range(APPLE_TRIES - 1, -1, -1):
+        try:
+            page = fetch(f"{APPLE}/{path}", 60).text
+            break
+        except (requests.ConnectionError, requests.Timeout):
+            if not left:
+                raise
+            runs.count(retries=1)
+            pause(APPLE_WAIT)
+    return json.loads(json.loads(f'"{APPLE_DATA.search(page).group(1)}"'))["loaderData"]
+
+
+def apple_board(country):
+    found, rows, number, total = {}, 0, 1, 1
+    while (number - 1) * APPLE_PAGE < total:
+        search = apple_page(f"search?location={country}&sort=newest&page={number}")["search"]
+        total = search["totalRecords"]
+        rows += len(search["searchResults"])
+        for job in search["searchResults"]:
+            places = [", ".join(part for part in (place["name"], place["stateProvince"], place["countryName"]) if part) for place in job["locations"]]
+            same = found.setdefault(job["positionId"], {
+                "job_id": job["positionId"], "title": job["postingTitle"], "location": "", "published": to_iso(job["postDateInGMT"]),
+                "url": f"{APPLE}/details/{job['reqId']}/{job['transformedPostingTitle']}"})
+            same["location"] = all_places(same["location"], places)
+        number += 1
+    if rows < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {rows} of {total} jobs")
+    return list(found.values())
+
+
+def tiktok_list(token):
+    host, site = token.split("|")
+    found, offset, total = {}, 0, 1
+    while offset < total:
+        page = post(f"https://{host}/api/v1/public/supplier/search/job/posts", {"keyword": "", "limit": TIKTOK_PAGE, "offset": offset},
+                    {**HEADERS, "website-path": site})["data"]
+        total = page["count"]
+        found.update({job["id"]: job for job in page["job_post_list"]})
+        offset += TIKTOK_PAGE
+    if len(found) < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {total} jobs")
+    return found
+
+
+def tiktok_board(token):
+    link = "https://lifeattiktok.com/search/{}" if token.endswith("|tiktok") else "https://jobs.bytedance.com/en/position/{}/detail"
+    for number, job in tiktok_list(token).items():
+        places, city = [], job["city_info"]
+        while city:
+            places.append(city["en_name"])
+            city = city.get("parent")
+        yield {"job_id": number, "title": job["title"], "location": ", ".join(places), "url": link.format(number),
+               "published": to_iso((int(number) >> 32) * 1000)}
+
+
+def careersite_job(job_id):
+    page = fetch(f"https://{job_id}", 60).content.decode("utf-8", "replace")
+    for start in JOB_DATA.finditer(page):
+        try:
+            job = json.JSONDecoder(strict=False).raw_decode(page, start.end())[0]
+        except ValueError:
+            continue
+        if isinstance(job, dict) and job.get("@type") == "JobPosting":
+            return job
+    raise ValueError("not on the board anymore")
+
+
+def careersite_city(job_id, job, state):
+    title = re.sub(r"[^a-z0-9]+", "-", html.unescape(job["title"]).lower()).strip("-")
+    link = re.sub(r"-\d{5,}.*", "", job_id.rstrip("/").rsplit("/", 1)[1])
+    name = (geonamescache.GeonamesCache().get_us_states().get(state) or {}).get("name", "").lower().replace(" ", "-")
+    if not name or not link.startswith(f"{title}-") or not link.endswith(f"-{name}"):
+        return state
+    city = link[len(title) + 1:-len(name) - 1].replace("-", " ").title()
+    return f"{city}, {state}" if city else state
+
+
+def careersite_place(job_id, job):
+    spots = job.get("jobLocation") or []
+    places = []
+    for spot in spots if isinstance(spots, list) else [spots]:
+        address = spot.get("address") or {}
+        parts = [address.get(part) for part in ("addressLocality", "addressRegion", "addressCountry")]
+        parts = [part for part in parts if isinstance(part, str) and part]
+        places.append(careersite_city(job_id, job, parts[0]) if len(parts) == 1 else ", ".join(parts))
+    return all_places("Remote, US" if job.get("jobLocationType") == "TELECOMMUTE" and not any(places) else None, places)
+
+
+def sitemap_known(ats, prefix):
+    if not DB_PATH.exists():
+        return {}
+    db = sqlite3.connect(DB_PATH)
+    rows = db.execute("SELECT job_id, title, location, published FROM jobs WHERE ats = ? AND job_id LIKE ?", (ats, f"{prefix}%")).fetchall()
+    db.close()
+    return {job_id: (title, location, published) for job_id, title, location, published in rows}
+
+
+def sitemap_jobs(ats, prefix, links, read_facts):
+    if not links:
+        raise ValueError("no jobs in the sitemap")
+    known, rules = sitemap_known(ats, prefix), load_rules()
+    for job_id, (words, url) in links.items():
+        title, location, published = known.get(job_id, (words.title(), "", None))
+        if published is None and check_title(rules, title)[0] != "drop":
+            try:
+                title, location, published = read_facts(job_id)
+            except (requests.RequestException, ValueError):
+                runs.count(dates_missed=1)
+        yield {"job_id": job_id, "title": title, "location": location, "url": url, "published": published}
+
+
+def careersite_facts(job_id):
+    job = careersite_job(job_id)
+    return html.unescape(job["title"]), careersite_place(job_id, job), to_iso(job.get("datePosted"))
+
+
+def careersite_board(sitemap):
+    links = {}
+    for job_id in re.findall(r"<loc>\s*https?://([^<\s]+)", fetch(sitemap, 60).text):
+        if JOB_LINK.search(job_id):
+            words = re.sub(r"-(?:jid-)?\d{5,}.*", "", job_id.rstrip("/").rsplit("/", 1)[1]).replace("-", " ")
+            links[job_id] = (words, f"https://{job_id}")
+    yield from sitemap_jobs("careersite", next(iter(links), "").split("/")[0] + "/", links, careersite_facts)
+
+
 def oracle_api(host, resource, finder, expand=""):
     return get(f"https://{host}/hcmRestApi/resources/latest/{resource}?onlyData=true&finder={finder}{expand}", timeout=60)["items"]
 
@@ -966,6 +1120,10 @@ BOARDS = {
     "successfactors": successfactors_board,
     "jobvite": jobvite_board,
     "ibm": ibm_board,
+    "google": google_board,
+    "apple": apple_board,
+    "tiktok": tiktok_board,
+    "careersite": careersite_board,
 }
 LISTS = {"rippling": rippling_list, "bamboohr": bamboohr_list, "jobvite": jobvite_list, "successfactors": successfactors_list}
 

@@ -63,3 +63,10 @@ Mastercard,workday,mastercard|wd1|CorporateCareers,bank
 Intel,workday,intel|wd1|External,big
 Amazon,amazon,USA,big
 IBM,ibm,United States,big
+Google,google,https://www.google.com/about/careers/applications/jobs/sitemap.xml,big
+Apple,apple,united-states-USA,big
+TikTok,tiktok,api.lifeattiktok.com|tiktok,big
+ByteDance,tiktok,jobs.bytedance.com|en,big
+ServiceNow,careersite,https://careers.servicenow.com/sitemap.xml,big
+AbbVie,careersite,https://careers.abbvie.com/en/vacanciessitemap.xml,big
+Peraton,careersite,https://www.careers.peraton.com/sitemap.xml,big
