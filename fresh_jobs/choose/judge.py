@@ -130,7 +130,8 @@ def trim(description):
 
 
 AMOUNT = r"\$\s?(\d{2,3}(?:,\d{3})(?:\.\d{2})?|\d{2,3}(?:\.\d+)?\s?[kK])"
-PAY_RANGE = re.compile(AMOUNT + r"\s*(?:-|–|—|to)\s*(?:USD\s*)?" + AMOUNT)
+PER_YEAR = r"(?:\s*(?:\(?USD\)?|(?:/|per|an?)\s*(?:year|yr|annum)|annually))*"
+PAY_RANGE = re.compile(AMOUNT + PER_YEAR + r"\s*(?:-|–|—|to)\s*(?:USD\s*)?" + AMOUNT)
 
 
 def dollars(text):

@@ -17,6 +17,7 @@ WORKDAY_ADDRESS = re.compile(r"\s*~[^;]*")
 WORKDAY_STATE_PLACE = re.compile(r"^\s*United States(?: of America)?\s*-\s*([A-Za-z .]+?)\s*-\s*(.+)$", re.I)
 STREET = re.compile(r"^\s*\d+\s.*?\b(st|street|ave|avenue|blvd|rd|road|way|dr|drive|pkwy|parkway|ln|lane|pl|place|ct|court|hwy|highway)\b\.?", re.I)
 TRAILING_STATE = re.compile(r"[\s,]+([A-Z]{2})\s*$")
+COUNTRY_ENDING = re.compile(r"(?:\s+\d{5}(?:-\d{4})?)?(?:[\s,(-]+(?:USA|US|United States(?: of America)?)\)?)?\s*$", re.I)
 COUNTRY_PREFIX = re.compile(r"^\s*(USA|US|United States(?: of America)?)\s*-\s*", re.I)
 LEADING_CODE = re.compile(r"^\s*([A-Z]{2,3})\s*[-:,]\s*(?!remote|virtual)\S", re.I)
 LEADING_NAME = re.compile(r"^\s*([A-Za-z ]+?)\s+-\s+\S")
@@ -53,6 +54,8 @@ def load_rules(path=RULES_PATH):
         "us_words": compile_all(raw["us_words"]["patterns"]),
         "us_states": compile_all(raw["us_states"]["patterns"]),
         "locations": [(t["name"], t["rank"], compile_all(t["patterns"])) for t in raw["locations"]],
+        "seen_titles": {},
+        "seen_places": {},
     }
 
 
@@ -277,7 +280,7 @@ def check_location(rules, location):
             candidates.append(piece)
         found = None
         ending = state_ending().search(segment)
-        named = f"{segment[:ending.start()]}, {short_state(ending.group(1))}" if ending else segment
+        named = f"{segment[:ending.start()]}, {short_state(ending.group(1))}" if ending else COUNTRY_ENDING.sub("", segment, count=1)
         state = TRAILING_STATE.search(named)
         if not foreign and state and state.group(1) in state_codes().values():
             place = lookup_place(named)
@@ -298,7 +301,7 @@ def check_location(rules, location):
                 found = None
                 saw_foreign = True
         if not foreign and (found is None or found[1] >= 4):
-            place = lookup_place(segment)
+            place = lookup_place(named)
             if place and place[1] is None and found is None:
                 saw_foreign = True
             elif place and place[1] is not None and (found is None or place[1] < found[1]):
@@ -316,13 +319,23 @@ def check_location(rules, location):
     return "Unknown", 9
 
 
+def remembered(answers, check, rules, text):
+    if text not in answers:
+        answers[text] = check(rules, text)
+    return answers[text]
+
+
+def title_answer(rules, title):
+    verdict, reason = check_title(rules, title)
+    return verdict, reason, bool(first_hit(rules["title"]["early"], title))
+
+
 def classify(rules, job):
-    verdict, reason = check_title(rules, job["title"])
-    area, rank = check_location(rules, job["location"])
+    verdict, reason, early = remembered(rules["seen_titles"], title_answer, rules, job["title"])
+    area, rank = remembered(rules["seen_places"], check_location, rules, job["location"])
     if verdict != "drop":
         if rank is None:
             verdict, reason = "drop", "outside US"
         elif area == "Unknown" and verdict == "keep":
             verdict, reason = "flag", "location unknown, check posting"
-    early = bool(first_hit(rules["title"]["early"], job["title"]))
     return {"verdict": verdict, "reason": reason, "area": area, "rank": rank or 99, "early": early}
