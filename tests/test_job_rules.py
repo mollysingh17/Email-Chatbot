@@ -30,6 +30,11 @@ GOOD_FACTS = {"min_years": 0, "level": "entry", "degree": "bachelors_or_less", "
     ("Arlington, VA, United States", "DC area"),
     ("New York, NY, United States", "NYC"),
     ("CA, United States", "Remote US"),
+    ("Rosemead, CA", "SoCal"),
+    ("Ontario, CA", "SoCal"),
+    ("Rosemead Hills, CA", "Other US"),
+    ("Ontario, OR", "Other US"),
+    ("Damascus, OR", "Other US"),
     ("Remote", "Remote US"),
     ("Remote, United States", "Remote US"),
     ("London, KY", "Other US"),
@@ -44,6 +49,7 @@ def test_us_places_get_the_right_area(place, area):
 
 @pytest.mark.parametrize("place", [
     "London", "Dublin, Ireland", "Toronto, ON", "Vancouver, BC", "Bangalore, India",
+    "Toronto, CA", "Toronto, Ontario, CA", "Vancouver, CA", "Montr\u00e9al, CA", "Alberta, CA", "Ontario, Canada",
     "IN-KA-Bengaluru", "Remote - Canada", "Remote - Poland", "London / Toronto",
 ])
 def test_foreign_places_are_dropped(place):
@@ -60,6 +66,7 @@ def test_unclear_places_are_checked_not_lost(place):
 @pytest.mark.parametrize("title", [
     "Senior Software Engineer", "Software Engineer III", "Data Engineer, Mid", "Mid-Level Software Engineer",
     "Founding Engineer", "Site Reliability Engineer, Vice-President", "Member of Technical Staff, TLM", "QA Engineer",
+    "Salesforce Admin", "System Admin",
 ])
 def test_titles_that_are_dropped(title):
     assert check_title(RULES, title)[0] == "drop"
@@ -68,6 +75,7 @@ def test_titles_that_are_dropped(title):
 @pytest.mark.parametrize("title", [
     "Software Engineer", "Software Engineer I", "Junior/Mid Software Engineer", "Software Engineer - Mid-Atlantic",
     "Member of Technical Staff", "Software Engineer - Barista Tools",
+    "Software Engineer I, Partner Portal & Admin",
 ])
 def test_titles_that_are_kept(title):
     assert check_title(RULES, title)[0] == "keep"

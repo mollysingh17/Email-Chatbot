@@ -21,7 +21,7 @@ drop_job = [
   '\brepresentative\b', '\bdesigner\b',
   '^(?!.*\b(engineer|developer|ai|ml|agentic|llm|machine learning)\b).*\bdata scientists?\b', '\bgeneral (application|interest)\b',
   'market research', 'business partner', 'mobility partner', '\bwriter\b', '\bcopywriter\b',
-  '\bproducer\b', '\badmin\b', 'system(s)? administrator', '\bsysadmin', 'network administrator',
+  '\bproducer\b', 'system(s)? administrator', '\bsysadmin', 'network administrator',
   '\bisso\b', '\bissm\b', 'information systems? security (officer|manager)', 'field service (engineer|rep|technician)', '\bcounsel\b',
   'test engineer', '\btester\b', '\bsdet\b', 'engineer in test', '\badministrator\b', '^\s*network (engineer|architect)\b(?!.*\b(automation|software|cloud|data|ai|ml|devops|platform|security)\b)',
   'telecommunications engineer', 'firewall engineer',
@@ -33,7 +33,7 @@ drop_job = [
 drop_function = [
   '\bsales\b', 'business development', 'talent acquisition', '(?<!emerging )\btalent\b', '\blegal\b',
   '\baccounting\b', '\btax\b', '\bpayroll\b', '\bmarketing\b', '\bcommunications\b', 'public relations',
-  '\bpeople (partner|operations)\b', 'human resources', '\bbenefits\b', '\badministrative\b',
+  '\bpeople (partner|operations)\b', 'human resources', '\bbenefits\b', '\badministrative\b', '\badmin\b',
   '\bfacilities\b', '\bprocurement\b', 'customer (experience|success)', 'product design\b',
   'graphic design', 'product manager', 'program manager', 'product management',
   '\btreasury\b', '\bfx\b', 'fp&a', '\bcontroller(ship)?\b', '\baudit', 'investor relations',

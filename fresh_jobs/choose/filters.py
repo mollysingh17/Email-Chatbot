@@ -10,6 +10,7 @@ from fresh_jobs.store import SETTINGS
 
 RULES_PATH = SETTINGS / "filters.toml"
 TEAM_MANAGER = re.compile(r"\bmanagers?\b", re.I)
+CANADA = re.compile(r"canada|ontario|british columbia|alberta|qu[e\u00e9]bec|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland", re.I)
 STATE_CODE = re.compile(r"[A-Z]{2}")
 REMOTE_WORD = re.compile(r"\bremote\b", re.I)
 WORKDAY_PLACE = re.compile(r"^\s*([A-Z]{2})-([A-Z0-9]{2,3})-([^,\-]+)(?:-[^,]*)?$")
@@ -37,7 +38,7 @@ HUBS = [
     ("SoCal", 2, 33.6846, -117.8265, 25),
     ("DC area", 2, 38.9072, -77.0369, 40),
 ]
-SPLIT_LOCATIONS = re.compile(r"[;\u2022|/]|\bor\b|\band\b", re.I)
+SPLIT_LOCATIONS = re.compile(r"[;\u2022|/]|(?!(?<=[,-])(?-i:OR)\b|(?<=,\s)(?-i:OR)\s*(?:$|[;\u2022|/,(\d-]|or\b|and\b))\bor\b|\band\b", re.I)
 
 
 def compile_all(patterns):
@@ -241,6 +242,18 @@ def clearly_abroad(segment):
     return any(part in foreign_city_names() or part in country_names() for part in parts)
 
 
+@lru_cache(maxsize=1)
+def canadian_cities():
+    cities = geonamescache.GeonamesCache(min_city_population=15000).get_cities().values()
+    names = {plain(city["name"]) for city in cities if city["countrycode"] == "CA"}
+    names -= {plain(city["name"]) for city in cities if (city["countrycode"], city["admin1code"]) == ("US", "CA")}
+    return re.compile(rf"\b(?:{'|'.join(sorted(map(re.escape, names), key=len, reverse=True))})\b")
+
+
+def in_canada(segment):
+    return bool(CANADA.search(segment) or canadian_cities().search(plain(segment)))
+
+
 def is_bare_remote(rules, segment):
     rest = REMOTE_WORD.sub(" ", segment).strip(" -:,()")
     return bool(rest) and match_area(rules, rest) is None and not first_hit(rules["us_words"], segment)
@@ -260,11 +273,19 @@ def check_location(rules, location):
         segment = ", ".join(p for p in pieces if p)
         if not segment:
             continue
-        if not first_hit(rules["us_words"], segment) and clearly_abroad(segment):
+        ending = state_ending().search(segment)
+        named = f"{segment[:ending.start()]}, {short_state(ending.group(1))}" if ending else COUNTRY_ENDING.sub("", segment, count=1)
+        state = TRAILING_STATE.search(named)
+        place = lookup_place(named) if state and state.group(1) in state_codes().values() else None
+        us_city = bool(place) and place[1] is not None
+        california = bool(state) and state.group(1) == "CA" and not in_canada(segment)
+        if not us_city and not first_hit(rules["us_words"], segment) and clearly_abroad(segment):
             saw_foreign = True
             continue
         foreign = (
-            bool(first_hit(rules["foreign"], segment))
+            not us_city
+            and not california
+            and bool(first_hit(rules["foreign"], segment))
             and not first_hit(rules["us_states"], segment)
             and not first_hit(rules["us_words"], segment)
         )
@@ -279,14 +300,9 @@ def check_location(rules, location):
                 continue
             candidates.append(piece)
         found = None
-        ending = state_ending().search(segment)
-        named = f"{segment[:ending.start()]}, {short_state(ending.group(1))}" if ending else COUNTRY_ENDING.sub("", segment, count=1)
-        state = TRAILING_STATE.search(named)
-        if not foreign and state and state.group(1) in state_codes().values():
-            place = lookup_place(named)
-            if place and place[1] is not None:
-                candidates = []
-                found = place
+        if us_city:
+            candidates = []
+            found = place
         for candidate in candidates:
             area = match_area(rules, candidate)
             if area and foreign and area[0] == "Remote US" and not first_hit(rules["us_words"], candidate):
