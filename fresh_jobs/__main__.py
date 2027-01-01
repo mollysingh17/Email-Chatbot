@@ -7,6 +7,7 @@ from fresh_jobs.choose.judge import judge
 from fresh_jobs.choose.sorter import sort_flags
 from fresh_jobs.find.boards import fetch_company, load_watchlist
 from fresh_jobs.find.discover import discover
+from fresh_jobs.find.health import check_boards
 from fresh_jobs.find.lists import save_listed
 from fresh_jobs.show.listing import new, review
 from fresh_jobs.show.web import web
@@ -49,6 +50,8 @@ def sync():
     print(f"\nTotal: {total_open} open, {total_new} new, {total_closed} closed since last sync")
     with runs.step("read job lists"):
         save_listed(db, boards_read, seen_at)
+    with runs.step("check boards"):
+        check_boards(db, seen_at)
 
 
 COMMANDS = {"discover": discover, "sync": sync, "sort": sort_flags, "describe": describe, "judge": judge,
