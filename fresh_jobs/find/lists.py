@@ -88,6 +88,15 @@ def job_numbers(company, *texts):
     return {(squash(company), number.lower()) for text in texts for number in JOB_NUMBER.findall(text or "")}
 
 
+def link_code(company, url):
+    parts = urlparse(url or "")
+    path = re.sub(r"/(apply|application)/?$", "", parts.path.rstrip("/"))
+    code = path.rsplit("/", 1)[-1].lower()
+    if "myworkday" in parts.netloc:
+        code = re.sub(r"-\d{1,2}$", "", code.rsplit("_", 1)[-1])
+    return (squash(company), code) if re.search(r"\d", code) or "jobvite.com" in parts.netloc else None
+
+
 def last_number(company, url):
     numbers = JOB_NUMBER.findall(url)
     return (squash(company), numbers[-1].lower()) if numbers else None
@@ -116,8 +125,8 @@ def saved_jobs(db, companies):
     for row in db.execute("SELECT company, title, job_id, url FROM jobs WHERE closed_at IS NULL AND ats != ?", (LISTED,)):
         if row["company"] in wanted:
             titles.add(same_job(row["company"], row["title"]))
-            numbers |= job_numbers(row["company"], row["job_id"], row["url"])
-    return titles, numbers
+            numbers |= job_numbers(row["company"], row["job_id"], row["url"]) | {link_code(row["company"], row["url"])}
+    return titles, numbers - {None}
 
 
 def save_listed(db, boards_read, seen_at):
@@ -125,19 +134,18 @@ def save_listed(db, boards_read, seen_at):
     oldest = (datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).date().isoformat()
     rows = [row for name in found for row in found[name] if row[4] >= oldest]
     our_titles, our_numbers = saved_jobs(db, {squash(row[0]) for row in rows})
-    jobs, already, gone = {}, 0, 0
+    jobs, already, off_site = {}, 0, 0
     names, used = set(), set()
     for company, title, place, url, day in rows:
         board = board_from_link(url)
         name, number = same_job(company, title), last_number(company, url)
-        if name in our_titles or number in our_numbers:
+        if name in our_titles or number in our_numbers or link_code(company, url) in our_numbers:
             already += 1
-        elif board and (board[0], board[1].lower()) in boards_read:
-            gone += 1
         elif link_id(url) not in jobs and (*name, place) not in names and (not number or number not in used):
             jobs[link_id(url)] = (company, title, place, url, day)
             names.add((*name, place))
             used.add(number)
+            off_site += bool(board and (board[0], board[1].lower()) in boards_read)
     before = {row["job_id"] for row in db.execute("SELECT job_id FROM jobs WHERE ats = ?", (LISTED,))}
     db.executemany(
         """INSERT INTO jobs (ats, job_id, company, title, location, url, published, first_published, first_seen, last_seen)
@@ -149,11 +157,11 @@ def save_listed(db, boards_read, seen_at):
                                          (seen_at, LISTED, seen_at)).rowcount
     db.commit()
     new = len(jobs.keys() - before)
-    runs.note(listed_jobs=len(jobs), listed_new=new, listed_already_ours=already, listed_gone=gone, listed_closed=closed)
+    runs.note(listed_jobs=len(jobs), listed_new=new, listed_already_ours=already, listed_off_site=off_site, listed_closed=closed)
     for problem in failed:
         print(f"  Couldn't read {problem}")
-    print(f"Job lists: {len(jobs)} jobs saved from sites we don't read, {new} new, {closed} closed "
-          f"({already} we already had, {gone} aren't on the company's own site anymore)", flush=True)
+    print(f"Job lists: {len(jobs)} jobs saved that we didn't get from the company's own site, {new} new, {closed} closed "
+          f"({already} we already had, {off_site} are missing from a site we do read)", flush=True)
 
 
 def list_boards(name):
