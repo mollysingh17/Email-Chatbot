@@ -1,14 +1,18 @@
+import random
 import re
 import sys
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
 import requests
 from curl_cffi import requests as browser_requests
 
 from fresh_jobs.find import vc
+from fresh_jobs.find.archive import ARCHIVE, SlowDown, company_name, crawls_to_read, plain_name, read_crawl
 from fresh_jobs.find.boards import BOARDS, EIGHTFOLD_PAGE, LISTS, WORKDAY_PAGE, Eightfold, fetch, load_watchlist, workday_api, workday_request, workday_session
 from fresh_jobs.find.lists import SPEEDYAPPLY, list_boards
 from fresh_jobs.choose.filters import check_location, check_title, load_rules
@@ -35,6 +39,9 @@ TECH_TITLE = re.compile(r"\b(engineer|engineering|developer|software|firmware|em
 ROLE_FLAGS = ("level", "early career", "internship, maybe")
 SAME_PLACE = 0.8
 ENOUGH_JOBS = 5
+GONE = ("nothing at this address anymore", "closed or made private by the company")
+RECHECK_DAYS = 30
+ARCHIVE_WAIT = 300
 WAS = re.compile(r"\(was ([^)]+)\)$")
 
 
@@ -228,6 +235,47 @@ def find_from_companies(db):
     print(f"  {added} new boards", flush=True)
 
 
+def read_patiently(crawl):
+    try:
+        return read_crawl(crawl)
+    except SlowDown:
+        print(f"  the web archive asked us to slow down, waiting {ARCHIVE_WAIT // 60} minutes", flush=True)
+        time.sleep(ARCHIVE_WAIT)
+        return read_crawl(crawl)
+
+
+def find_from_archive(db):
+    try:
+        crawls = crawls_to_read(db)
+    except (requests.RequestException, ValueError) as error:
+        print(f"  the web archive didn't answer ({type(error).__name__}), it will be tried next time", flush=True)
+        return
+    saved = {(row["ats"], unquote(row["token"]).lower()) for row in db.execute("SELECT ats, token FROM companies")} | pinned_boards()
+    print(f"  {len(crawls)} monthly copies to read" if crawls else "  nothing new since last time", flush=True)
+    added = failed = 0
+    for crawl in crawls:
+        try:
+            found = read_patiently(crawl)
+        except (requests.RequestException, OSError) as error:
+            failed += 1
+            print(f"  {crawl}: ERROR {error or type(error).__name__}, will be tried next time", flush=True)
+            if isinstance(error, SlowDown):
+                break
+            continue
+        boards = {}
+        for ats, token in sorted(found):
+            key = (ats, unquote(token).lower())
+            if key not in saved:
+                saved.add(key)
+                add_board(boards, ats, token, plain_name(ats, token), ARCHIVE, listings=0)
+        new = save_boards(db, boards)
+        db.execute("INSERT OR REPLACE INTO archive_crawls VALUES (?, ?, ?)", (crawl, len(found), now()))
+        db.commit()
+        added += new
+        print(f"  {crawl}: {len(found)} boards, {new} new", flush=True)
+    runs.note(archive_crawls_failed=failed, archive_boards=added)
+
+
 def us_facet(facets):
     for facet in facets or []:
         for value in facet.get("values") or []:
@@ -326,7 +374,7 @@ def moved_to(row, servers):
 
 def find_moved(db):
     rows = [dict(row) for row in db.execute(
-        "SELECT ats, token, company FROM companies WHERE status = 'broken' OR (status = 'watch' AND company IN "
+        f"SELECT ats, token, company FROM companies WHERE (status = 'broken' AND sources IS NOT '{ARCHIVE}') OR (status = 'watch' AND company IN "
         "(SELECT company FROM runs WHERE (error LIKE 'HTTP 404%' OR error LIKE 'HTTP 422%' OR error LIKE 'HTTP 500%') "
         "AND ran_at = (SELECT MAX(ran_at) FROM runs)))")]
     saved = [(row["ats"], row["token"]) for row in db.execute("SELECT ats, token FROM companies")]
@@ -351,30 +399,57 @@ def find_moved(db):
           + (f", {failed} failed and will be tried next time" if failed else ""), flush=True)
 
 
+@contextmanager
+def checkers():
+    pool = ThreadPoolExecutor(CHECK_WORKERS)
+    try:
+        yield pool
+    except BaseException as error:
+        pool.shutdown(wait=False, cancel_futures=True)
+        if isinstance(error, KeyboardInterrupt):
+            raise SystemExit("  Stopped, and everything checked so far is saved. To carry on: python -m fresh_jobs discover check")
+        raise
+    pool.shutdown()
+
+
+def check_and_name(rules, row):
+    answer = check_board(rules, row)
+    return answer, company_name(row["ats"], row["token"]) if answer[1] == "ok" and row["sources"] == ARCHIVE else row["company"]
+
+
+def due(row):
+    if row["sources"] != ARCHIVE or row["status"] in ("new", "ok"):
+        return True
+    if row["status"] == "broken":
+        return row["error"] not in GONE
+    return (row["checked_at"] or "") < (datetime.now(timezone.utc) - timedelta(days=RECHECK_DAYS)).isoformat()
+
+
 def check_boards(db):
     pinned = pinned_boards()
-    rows = [dict(row) for row in db.execute("SELECT ats, token, company, status FROM companies WHERE status IN "
+    rows = [dict(row) for row in db.execute("SELECT ats, token, company, status, sources, checked_at, error FROM companies WHERE status IN "
                                             "('new', 'ok', 'no fit', 'empty', 'broken') ORDER BY listings DESC")]
-    rows = [row for row in rows if (row["ats"], row["token"].lower()) not in pinned]
+    rows = [row for row in rows if (row["ats"], row["token"].lower()) not in pinned and due(row)]
+    random.shuffle(rows)
     fresh = sum(1 for row in rows if row["status"] == "new")
     print(f"  {fresh} new boards, {len(rows) - fresh} that had nothing for you last time", flush=True)
     rules = load_rules()
     counts = Counter()
     reasons = Counter()
     newly_broken = []
-    with ThreadPoolExecutor(CHECK_WORKERS) as pool:
-        futures = [pool.submit(check_board, rules, row) for row in rows]
+    with checkers() as pool:
+        futures = [pool.submit(check_and_name, rules, row) for row in rows]
         for done, future in enumerate(as_completed(futures), 1):
-            row, status, total, fit, error = future.result()
+            (row, status, total, fit, error), company = future.result()
             counts[status] += 1
             if status == "broken":
                 reasons[error] += 1
-                if row["status"] != "broken":
+                if row["status"] != "broken" and row["sources"] != ARCHIVE:
                     newly_broken.append(f"    {row['company']} ({row['ats']}: {row['token']}): {error}")
-            db.execute("UPDATE companies SET status = ?, open_jobs = ?, fit_jobs = ?, checked_at = ?, error = ? WHERE ats = ? AND token = ?",
-                       (status, total, fit, now(), error, row["ats"], row["token"]))
+            db.execute("UPDATE companies SET company = ?, status = ?, open_jobs = ?, fit_jobs = ?, checked_at = ?, error = ? WHERE ats = ? AND token = ?",
+                       (company, status, total, fit, now(), error, row["ats"], row["token"]))
             db.commit()
-            if done % 200 == 0:
+            if done % (200 if len(rows) < 10000 else 2000) == 0:
                 print(f"  {done}/{len(rows)} checked", flush=True)
     runs.note(boards_checked=len(rows), **{f"boards_{status.replace(' ', '_')}": count for status, count in counts.items()})
     print("  " + ", ".join(f"{status} {count}" for status, count in counts.most_common()), flush=True)
@@ -397,7 +472,8 @@ def load_boards(db):
     for row in load_watchlist(discovered=False):
         ats, token = row["ats"].strip().lower(), row["token"].strip()
         boards[ats, token.lower()] = {"ats": ats, "token": token, "company": row["company"], "status": "pinned"}
-    for row in db.execute("SELECT ats, token, company, status, error FROM companies WHERE status NOT IN ('empty', 'broken')"):
+    for row in db.execute("SELECT ats, token, company, status, error FROM companies WHERE status NOT IN ('empty', 'broken') "
+                          f"AND (sources IS NOT '{ARCHIVE}' OR status IN ('ok', 'watch', 'copy'))"):
         boards.setdefault((row["ats"], row["token"].lower()), dict(row))
     return list(boards.values())
 
@@ -504,7 +580,8 @@ def watch_boards(db):
     print(f"  {write_company_list(db)} companies in company_list")
 
 
-FIND = [("Reading Simplify, SpeedyApply and the VC job pages", find_from_links), ("Looking up companies the VCs funded", find_from_companies)]
+FIND = [("Reading Simplify, SpeedyApply and the VC job pages", find_from_links), ("Looking up companies the VCs funded", find_from_companies),
+        ("Finding boards in the web archive", find_from_archive)]
 CHECK = [("Finding companies that moved to a new board", find_moved), ("Checking which boards have jobs for you", check_boards),
          ("Turning off copied boards", turn_off_copies), ("Adding boards to your sync", watch_boards)]
 
