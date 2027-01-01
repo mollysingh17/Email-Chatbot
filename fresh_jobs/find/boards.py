@@ -60,6 +60,14 @@ TIKTOK_PAGE = 100
 JOB_DATA = re.compile(r"application/ld[^>]*json[^>]*>\s*")
 JOB_LINK = re.compile(r"/jobs?/[^/]+")
 CSOD_PAGE = 1000
+SMARTRECRUITERS = "https://api.smartrecruiters.com/v1/companies"
+SMARTRECRUITERS_PAGE = 100
+ULTIPRO_PAGE = 1000
+ULTIPRO_REMOTE = 2
+ULTIPRO_DATA = "CandidateOpportunityDetail("
+BRASSRING_TOKEN = re.compile(r'__RequestVerificationToken[^>]*value="([^"]+)')
+BRASSRING_FIELDS = '"JobFieldsToDisplay":'
+BRASSRING_DATES = ("%d-%b-%Y", "%m/%d/%Y")
 IBM_SEARCH = "https://www-api.ibm.com/search/api/v2"
 IBM_PAGE = 100
 AMAZON_SEARCH = "https://www.amazon.jobs/en/search.json"
@@ -354,6 +362,129 @@ def post(url, body, headers=HEADERS):
     response = requests.post(url, json=body, headers=headers, timeout=60)
     response.raise_for_status()
     return response.json()
+
+
+def smartrecruiters_board(company):
+    found, offset, total = {}, 0, 1
+    while offset < total:
+        page = get(f"{SMARTRECRUITERS}/{company}/postings?limit={SMARTRECRUITERS_PAGE}&offset={offset}", 60)
+        total = page["totalFound"]
+        found.update({job["id"]: job for job in page["content"]})
+        offset += SMARTRECRUITERS_PAGE
+    if len(found) < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {total} jobs")
+    for job_id, job in found.items():
+        spot = job["location"]
+        in_us = spot.get("country") == "us"
+        country = "United States" if in_us else country_name((spot.get("country") or "").upper())
+        place = joined(spot.get("city"), spot.get("region") if in_us else None, country)
+        remote = joined("Remote", country) if spot.get("remote") else None
+        yield {"job_id": job_id, "title": job["name"], "location": all_places(remote, [place]),
+               "url": f"https://jobs.smartrecruiters.com/{company}/{job_id}", "published": to_iso(job["releasedDate"])}
+
+
+def ultipro_url(token):
+    host, company, board = token.split("|")
+    return f"https://{host}/{company}/JobBoard/{board}"
+
+
+def ultipro_place(place):
+    address = place.get("Address") or {}
+    state, country = address.get("State") or {}, address.get("Country") or {}
+    where = joined(address.get("City"), state.get("Code") if country.get("Code") in (None, "USA") else None, country.get("Name"))
+    return where or place.get("LocalizedName") or place.get("LocalizedDescription")
+
+
+def ultipro_board(token):
+    found, skip, total = {}, 0, 1
+    while skip < total:
+        search = {"Top": ULTIPRO_PAGE, "Skip": skip, "QueryString": "", "Filters": [],
+                  "OrderBy": [{"Value": "postedDateDesc", "PropertyName": "PostedDate", "Ascending": False}]}
+        page = post(f"{ultipro_url(token)}/JobBoardView/LoadSearchResults", {"opportunitySearch": search})
+        total = page["totalCount"]
+        found.update({job["Id"]: job for job in page["opportunities"]})
+        skip += ULTIPRO_PAGE
+    if len(found) < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {total} jobs")
+    for job_id, job in found.items():
+        countries = [((place.get("Address") or {}).get("Country") or {}).get("Name") for place in job["Locations"]]
+        remote = joined("Remote", next(filter(None, countries), None)) if job["JobLocationType"] == ULTIPRO_REMOTE else None
+        yield {"job_id": job_id, "title": job["Title"], "location": all_places(remote, [ultipro_place(place) for place in job["Locations"]]),
+               "url": f"{ultipro_url(token)}/OpportunityDetail?opportunityId={job_id}", "published": to_iso(job["PostedDate"])}
+
+
+def ultipro_job(token, job_id):
+    page = fetch(f"{ultipro_url(token)}/OpportunityDetail?opportunityId={job_id}", 60).text
+    start = page.find(ULTIPRO_DATA)
+    if start < 0:
+        raise ValueError("not on the board anymore")
+    return json.JSONDecoder().raw_decode(page, start + len(ULTIPRO_DATA))[0]
+
+
+def brassring_list(host, partner, site):
+    home = fetch(f"https://{host}/TGnewUI/Search/Home/Home?partnerid={partner}&siteid={site}", 60)
+    page = html.unescape(home.text)
+    shown = json.JSONDecoder().raw_decode(page, page.index(BRASSRING_FIELDS) + len(BRASSRING_FIELDS))[0]
+    cookies = "; ".join(f"{name}={value}" for name, value in home.cookies.items())
+    headers = {**HEADERS, "RFT": BRASSRING_TOKEN.search(page).group(1), "Cookie": cookies}
+    search = {"partnerId": partner, "siteId": site, "keyword": "", "location": "", "keywordCustomSolrFields": "",
+              "locationCustomSolrFields": "", "linkId": "", "Latitude": 0, "Longitude": 0, "facetfilterfields": {"Facet": []},
+              "powersearchoptions": {"PowerSearchOption": []}, "SortType": "reqid", "encryptedSessionValue": ""}
+    found, number, total, before = {}, 0, 1, -1
+    while before < len(found) < total:
+        before, number = len(found), number + 1
+        data = post(f"https://{host}/TgNewUI/Search/Ajax/ProcessSortAndShowMoreJobs", {**search, "pageNumber": number}, headers)
+        total = data["JobsCount"]
+        for job in (data.get("Jobs") or {}).get("Job") or []:
+            facts = {fact["QuestionName"].lower(): (fact["Value"] or "").strip() for fact in job["Questions"]}
+            found[facts["reqid"]] = facts
+    if len(found) < total * CLOSE_ENOUGH:
+        raise ValueError(f"read only {len(found)} of {total} jobs")
+    return shown, found
+
+
+@lru_cache(maxsize=None)
+def place_names():
+    world = geonamescache.GeonamesCache()
+    groups = [world.get_cities().values(), world.get_us_states().values(), world.get_countries().values()]
+    cities, states, countries = ({place["name"].lower() for place in group} for group in groups)
+    return cities, states, countries | {"united states of america", "usa"}
+
+
+def place_fields(jobs, skip):
+    values = {}
+    for facts in jobs:
+        for name, value in facts.items():
+            if name.startswith("formtext") and name not in skip and 0 < len(value) <= 60 and "<" not in value:
+                values.setdefault(name, []).append([part.strip().lower() for part in re.split(r"[,\-]", value)] + [value.lower()])
+    fields = {}
+    for name, seen in values.items():
+        scores = [sum(any(part in names for part in parts) for parts in seen) for names in place_names()]
+        if max(scores) >= len(seen) / 2:
+            fields[name] = 2 - scores[::-1].index(max(scores))
+    return sorted(fields, key=fields.get)
+
+
+def brassring_day(text):
+    for form in BRASSRING_DATES:
+        try:
+            return datetime.strptime(text or "", form).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def brassring_board(token):
+    host, partner, site = token.split("|")
+    shown, found = brassring_list(host, partner, site)
+    title = (shown.get("JobTitle") or "jobtitle").lower()
+    fields = place_fields(found.values(), {title})
+    known = known_dates("brassring", f"{partner}|{site}:")
+    for number, facts in found.items():
+        job_id = f"{partner}|{site}:{number}"
+        yield {"job_id": job_id, "title": facts.get(title) or facts.get("jobtitle"), "location": joined(*(facts.get(name) for name in fields)),
+               "url": f"https://{host}/TGnewUI/Search/home/HomeWithPreLoad?partnerid={partner}&siteid={site}&PageType=JobDetails&jobid={number}",
+               "published": known.get(job_id, (None, None))[1] or brassring_day(facts.get("lastupdated")), "posted_note": ESTIMATED}
 
 
 def csod_list(token):
@@ -1124,6 +1255,9 @@ BOARDS = {
     "apple": apple_board,
     "tiktok": tiktok_board,
     "careersite": careersite_board,
+    "smartrecruiters": smartrecruiters_board,
+    "ultipro": ultipro_board,
+    "brassring": brassring_board,
 }
 LISTS = {"rippling": rippling_list, "bamboohr": bamboohr_list, "jobvite": jobvite_list, "successfactors": successfactors_list}
 

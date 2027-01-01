@@ -55,9 +55,9 @@ def watched_companies():
 
 
 def count_open(db):
-    rows = db.execute("SELECT company, COUNT(*) AS jobs FROM jobs WHERE closed_at IS NULL GROUP BY company")
+    rows = db.execute("SELECT company, ats, COUNT(*) AS jobs FROM jobs WHERE closed_at IS NULL GROUP BY company, ats")
     watched = watched_companies()
-    return sum(row["jobs"] for row in rows if row["company"] in watched)
+    return sum(row["jobs"] for row in rows if row["company"] in watched or row["ats"] == LISTED)
 
 
 def open_jobs(db, posted_since=None):

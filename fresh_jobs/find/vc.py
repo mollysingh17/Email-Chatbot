@@ -47,10 +47,13 @@ BOARD_LINKS = [
     ("csod", re.compile(r"(?:^|[^\w.-])([a-z0-9-]+)\.csod\.com/ux/ats/careersite/(\d+)", re.I)),
     ("gem", re.compile(r"(?:jobs\.gem\.com|api\.gem\.com/job_board/v0)/([A-Za-z0-9_-]+)", re.I)),
     ("jobvite", re.compile(r"jobs\.jobvite\.com/(?:careers/)?(?!(?:careers|support|__assets__)/)([A-Za-z0-9_-]+)/(?:jobs?|search)\b", re.I)),
+    ("smartrecruiters", re.compile(r"(?:(?:jobs|careers)\.smartrecruiters\.com/(?:oneclick-ui/company/)?|api\.smartrecruiters\.com/v1/companies/)(?!(?:oneclick-ui|company|sr-jobs|static|assets)\b)([A-Za-z0-9_-]+)", re.I)),
+    ("ultipro", re.compile(r"(recruiting\d?\.ultipro\.(?:com|ca))/([A-Za-z0-9]+)/JobBoard/([0-9a-f-]{36})", re.I)),
+    ("brassring", re.compile(r"([a-z-]+\.brassring\.com)/[^\"'\s]*?partnerid=(\d+)(?:&|&amp;)siteid=(\d+)", re.I)),
     ("successfactors", re.compile(r"https?://([a-z0-9.-]+)/(?:[^?\s\"']*/)?job/[^?\s\"']+\?ats=successfactors", re.I)),
 ]
 SECOND_WORKDAY = re.compile(r"(wd\d+)\.myworkdaysite\.com/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)", re.I)
-LISTED_LATER = {"gem", "jobvite", "successfactors", "csod", "paylocity", "workday", "rippling", "bamboohr", "applytojob", "breezy", "workforcenow", "myjobs.adp"}
+LISTED_LATER = {"brassring", "smartrecruiters", "ultipro", "gem", "jobvite", "successfactors", "csod", "paylocity", "workday", "rippling", "bamboohr", "applytojob", "breezy", "workforcenow", "myjobs.adp"}
 PAYLOCITY_JOB = re.compile(r"recruiting\.paylocity\.com/recruiting/jobs/details/\d+", re.I)
 ORACLE_LINK = re.compile(r"https?://([a-z0-9.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/(?:[^/]+/)?sites/([^/?#]+)", re.I)
 EIGHTFOLD_LINK = re.compile(r"https?://([a-z0-9.-]+)/careers(?:/job/|\?(?:.*&)?pid=)\d{11,}", re.I)
@@ -327,7 +330,7 @@ def ask(url):
 
 def open_board(ats, token):
     if ats in LISTED_LATER:
-        return {"listings": 0, "name": token.split("|")[0], "text": "", "last_posted": ""}
+        return {"listings": 0, "name": "" if ats in ("ultipro", "brassring") else token.split("|")[0], "text": "", "last_posted": ""}
     if ats == "greenhouse":
         board = ask(f"https://boards-api.greenhouse.io/v1/boards/{token}")
         jobs = ((ask(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs") or {}).get("jobs") or []) if board else []

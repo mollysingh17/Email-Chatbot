@@ -7,8 +7,8 @@ from functools import lru_cache
 import geonamescache
 import requests
 
-from fresh_jobs.find.boards import GEM, WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, apple_page, applytojob_feed, ashby_page, bamboohr_job, careersite_job, csod_list, get, google_job, ibm_list, jobvite_page, load_watchlist, myjobs_list, oracle_api, pause, paylocity_page, rippling_job, successfactors_jobs, tiktok_list, workday_api, workday_request, workday_session
-from fresh_jobs.find.lists import LISTED, NOT_CHECKED, Gone, read_pages
+from fresh_jobs.find.boards import GEM, SMARTRECRUITERS, WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, apple_page, applytojob_feed, ashby_page, bamboohr_job, careersite_job, csod_list, fetch, get, google_job, ibm_list, jobvite_page, load_watchlist, myjobs_list, oracle_api, pause, paylocity_page, rippling_job, successfactors_jobs, tiktok_list, ultipro_job, workday_api, workday_request, workday_session
+from fresh_jobs.find.lists import LISTED, NOT_CHECKED, Gone, brassring_text, read_pages
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
 from fresh_jobs.store import connect, save_description, save_judgment
@@ -153,6 +153,23 @@ def careersite_text(sitemap, job_id):
     return to_text(html.unescape(careersite_job(job_id)["description"]))
 
 
+def smartrecruiters_text(company, job_id):
+    parts = get(f"{SMARTRECRUITERS}/{company}/postings/{job_id}")["jobAd"]["sections"]
+    parts = [parts.get(name) or {} for name in ("jobDescription", "qualifications", "additionalInformation", "companyDescription")]
+    return to_text("".join(f"<p>{part.get('title') or ''}</p>{part['text']}<p></p>" for part in parts if part.get("text")))
+
+
+def ultipro_text(token, job_id):
+    return to_text(ultipro_job(token, job_id)["Description"])
+
+
+def brassring_page_text(token, job_id):
+    host, partner, site = token.split("|")
+    number = job_id.split(":")[1]
+    page = fetch(f"https://{host}/TGnewUI/Search/home/HomeWithPreLoad?partnerid={partner}&siteid={site}&PageType=JobDetails&jobid={number}", 60).text
+    return to_text(brassring_text(page))
+
+
 def cities_in(country):
     world = geonamescache.GeonamesCache()
     codes = {c["iso"] for c in world.get_countries().values() if plain(c["name"]) == plain(country)}
@@ -245,7 +262,9 @@ def company_texts(ats, token, job_ids):
     fetch = {"greenhouse": greenhouse_text, "lever": lever_text, "ashby": ashby_page_text, "oracle": oracle_text,
              "eightfold": eightfold_text, "amazon": amazon_text, "rippling": rippling_text,
              "bamboohr": bamboohr_text, "workforcenow": workforcenow_text, "paylocity": paylocity_text,
-             "jobvite": jobvite_text, "apple": apple_text, "google": google_text, "careersite": careersite_text}.get(ats)
+             "jobvite": jobvite_text, "apple": apple_text, "google": google_text, "careersite": careersite_text,
+             "smartrecruiters": smartrecruiters_text, "ultipro": ultipro_text,
+             "brassring": brassring_page_text}.get(ats)
     for job_id in job_ids:
         if fetch is None:
             yield job_id, ValueError(f"no description fetcher for {ats} yet")
