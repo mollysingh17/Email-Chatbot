@@ -10,7 +10,8 @@ from fresh_jobs.choose.filters import classify, load_rules
 from fresh_jobs.choose.judge import trim
 from fresh_jobs.choose.picks import first_syncs, job_date
 from fresh_jobs.find.boards import load_watchlist
-from fresh_jobs.show.listing import AREA_ORDER, job_key, load_history, merge_copies, merge_requisitions, oldest_day, repost_label, where
+from fresh_jobs.find.lists import LISTED, NOTE, NOT_CHECKED
+from fresh_jobs.show.listing import AREA_ORDER, job_key, load_history, merge_copies, merge_requisitions, oldest_day, repost_label, show_place, where
 from fresh_jobs.store import DB_PATH, now
 from tracker.notion_store import create_application, list_applications, remove_application
 from tracker.rules import clean_name, company_score, role_score
@@ -58,7 +59,7 @@ def make_tables():
 
 def is_listed(job, watched, oldest_allowed):
     verdict = job["check"]["verdict"]
-    if job["closed_at"] or job["desc_verdict"] != "keep" or job["company"] not in watched:
+    if job["closed_at"] or job["desc_verdict"] != "keep" or (job["company"] not in watched and job["ats"] != LISTED):
         return False
     if job["date_key"] < oldest_allowed or job["country"] not in (None, "", "US"):
         return False
@@ -129,7 +130,7 @@ def for_page(job):
         "around": job["date_label"].startswith("around"),
         "repost": repost[:1].upper() + repost[1:],
         "url": job["url"],
-        "description": job["description"] or "",
+        "description": job["description"] or (NOTE if job["desc_reason"] == NOT_CHECKED else ""),
     }
 
 
@@ -184,6 +185,16 @@ def closest_application(names, title):
     return best if best_score >= 0.75 else None
 
 
+def place_of(keys):
+    db = open_db()
+    try:
+        rows = [db.execute("SELECT location FROM jobs WHERE ats = ? AND job_id = ?", key).fetchone() for key in keys]
+    finally:
+        db.close()
+    places = [show_place(row["location"]) for row in rows if row]
+    return where({"places": [place for place in dict.fromkeys(places) if place]})
+
+
 def remember_row(keys, page_id, added_by_page):
     db = open_db("rw")
     try:
@@ -208,7 +219,7 @@ def add_to_notion():
             return jsonify(result="exists" if same or job["same_job"] else "similar", role=row["role"],
                            status=row["status"], date=row["date_applied"])
     applied_on = datetime.fromisoformat(job["marked_at"]).astimezone().date().isoformat()
-    page_id = create_application(job["company"], job["title"], "Applied", applied_on)
+    page_id = create_application(job["company"], job["title"], "Applied", applied_on, place_of(job["keys"]))
     remember_row(job["keys"], page_id, 1)
     return jsonify(result="added")
 

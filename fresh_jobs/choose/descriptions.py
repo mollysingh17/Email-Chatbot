@@ -8,9 +8,10 @@ import geonamescache
 import requests
 
 from fresh_jobs.find.boards import GEM, WORKDAY_DELAY, WORKFORCENOW, Eightfold, amazon_search, apple_page, applytojob_feed, ashby_page, bamboohr_job, careersite_job, csod_list, get, google_job, ibm_list, jobvite_page, load_watchlist, myjobs_list, oracle_api, pause, paylocity_page, rippling_job, successfactors_jobs, tiktok_list, workday_api, workday_request, workday_session
+from fresh_jobs.find.lists import LISTED, NOT_CHECKED, Gone, read_pages
 from fresh_jobs.choose.filters import TRAILING_STATE, check_location, first_hit, load_rules, plain
 from fresh_jobs.choose.picks import final_picks
-from fresh_jobs.store import connect, save_description
+from fresh_jobs.store import connect, save_description, save_judgment
 from shared import runs
 
 MAX_CHARS = 8000
@@ -269,11 +270,32 @@ def fetch_texts(ats, token, job_ids):
         return texts, None
 
 
+def describe_listed(db, jobs):
+    print(f"Opening {len(jobs)} jobs from the job lists", flush=True)
+    counts = Counter()
+    for job, answer in read_pages(jobs):
+        text = "" if isinstance(answer, Exception) else to_text(answer)
+        if isinstance(answer, Gone):
+            save_description(db, job, "", "")
+            save_judgment(db, job, "drop", "taken down", "{}", "rule")
+            counts["taken down"] += 1
+        elif text:
+            save_description(db, job, text, "")
+            counts["read"] += 1
+        else:
+            save_description(db, job, "", "")
+            save_judgment(db, job, "keep", NOT_CHECKED, "{}", "rule")
+            counts["shown without a description"] += 1
+        db.commit()
+    runs.note(**{f"listed_{name.replace(' ', '_')}": count for name, count in counts.items()})
+    print("  " + ", ".join(f"{name} {count}" for name, count in counts.most_common()), flush=True)
+
+
 def describe():
     db = connect()
     picks, waiting = final_picks(db)
     dated = [j for j in picks if j["date_key"]]
-    todo = [j for j in dated if not j["description"]]
+    todo = [j for j in dated if not j["description"] and not (j["ats"] == LISTED and j["desc_verdict"])]
     todo += [j for j in dated if j["description"] and j["country"] is None
              and j["ats"].strip().lower() == "workday" and j["desc_verdict"] != "drop"]
     pictures = {j["job_id"] for j in dated if PICTURE.search(j["description"] or "")}
@@ -285,6 +307,10 @@ def describe():
     if not todo:
         print("No new picks need a description")
         return
+    listed = [j for j in todo if j["ats"] == LISTED]
+    todo = [j for j in todo if j["ats"] != LISTED]
+    if listed:
+        describe_listed(db, listed)
     boards = defaultdict(list)
     for row in load_watchlist():
         boards[row["company"]].append((row["ats"].strip().lower(), row["token"].strip()))

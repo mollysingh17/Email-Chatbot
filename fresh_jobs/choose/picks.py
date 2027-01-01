@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from fresh_jobs.find.boards import ESTIMATED, load_watchlist
+from fresh_jobs.find.lists import LISTED
 from fresh_jobs.choose.filters import classify, load_rules
 from shared import runs
 
@@ -66,7 +67,7 @@ def open_jobs(db, posted_since=None):
         query += """ AND posted_note IS NOT '30+ days'
             AND (published IS NULL OR published = '' OR substr(published, 1, 10) >= ?)"""
     rows = db.execute(query, [posted_since] if posted_since else [])
-    return [dict(row) for row in rows if row["company"] in watched]
+    return [dict(row) for row in rows if row["company"] in watched or row["ats"] == LISTED]
 
 
 def checked_jobs(db, with_old=False):

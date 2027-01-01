@@ -502,7 +502,7 @@ def judge():
         print(f"Wrote {write_report(db, ids)} judged jobs to {OUTPUT_FILE.name}")
         return
     if "--recheck" in sys.argv:
-        judged = [j for j in picks if j["desc_facts"]]
+        judged = [j for j in picks if j["desc_facts"] and j["description"]]
         for job in judged:
             verdict, reason = decide(json.loads(job["desc_facts"]), job["description"])
             save_judgment(db, job, verdict, reason, job["desc_facts"], job["desc_model"])

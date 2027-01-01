@@ -62,7 +62,7 @@ def update_status(page_id, new_status):
     notion.pages.update(page_id=page_id, properties={"Status": {"select": {"name": new_status}}})
 
 
-def create_application(company, role, status, date_applied=None):
+def create_application(company, role, status, date_applied=None, location=None):
     if status not in status_options():
         raise ValueError(f"'{status}' is not a Status option in Notion")
     properties = {
@@ -72,6 +72,8 @@ def create_application(company, role, status, date_applied=None):
     }
     if date_applied:
         properties["Date Applied"] = {"date": {"start": date_applied}}
+    if location:
+        properties["Location"] = {"rich_text": [{"text": {"content": location}}]}
     page = notion.pages.create(parent={"type": "data_source_id", "data_source_id": get_data_source_id()},
                                properties=properties)
     return page["id"]

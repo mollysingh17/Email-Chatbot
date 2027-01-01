@@ -6,6 +6,7 @@ from fresh_jobs.choose.filters import WORKDAY_ADDRESS, tidy_place
 from fresh_jobs.choose.judge import trim
 from fresh_jobs.choose.picks import checked_jobs, final_picks, since_cutoff, since_text
 from fresh_jobs.find.boards import get
+from fresh_jobs.find.lists import NOT_CHECKED
 from fresh_jobs.store import DATA, connect
 
 HISTORY_URL = "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json"
@@ -112,7 +113,7 @@ def new():
     db = connect()
     picks, waiting = final_picks(db)
     recent = [j for j in picks if j["date_key"] and j["date_key"] >= cutoff]
-    no_text = sum(1 for j in recent if not j["description"])
+    no_text = sum(1 for j in recent if not j["description"] and not j["desc_verdict"])
     unjudged = sum(1 for j in recent if j["description"] and not j["desc_verdict"])
     keeps = [j for j in recent if j["desc_verdict"] == "keep"]
     history = load_history()
@@ -130,7 +131,7 @@ def new():
         if job["check"]["area"] != area:
             area = job["check"]["area"]
             print(f"\n== {area} ==")
-        print(f"{job['date_label']}  {job['company']}: {job['title']}  ({where(job)}){repost_label(job)}")
+        print(f"{job['date_label']}  {job['company']}: {job['title']}  ({where(job)}){repost_label(job)}{'  [not checked]' if job['desc_reason'] == NOT_CHECKED else ''}")
         print(f"            {job['url']}")
     if waiting:
         print(f"\n{waiting} jobs still need the title AI, run: python -m fresh_jobs sort")

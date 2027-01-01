@@ -10,6 +10,7 @@ from curl_cffi import requests as browser_requests
 
 from fresh_jobs.find import vc
 from fresh_jobs.find.boards import BOARDS, EIGHTFOLD_PAGE, LISTS, WORKDAY_PAGE, Eightfold, fetch, load_watchlist, workday_api, workday_request, workday_session
+from fresh_jobs.find.lists import SPEEDYAPPLY, list_boards
 from fresh_jobs.choose.filters import check_location, check_title, load_rules
 from fresh_jobs.store import SETTINGS, connect, now
 from fresh_jobs.find.vc import board_from_link, squash
@@ -130,6 +131,7 @@ def open_links(db, links):
 
 def find_from_links(db):
     readers = {name: (read_simplify, name) for name in SIMPLIFY}
+    readers |= {name: (list_boards, name) for name in SPEEDYAPPLY}
     readers |= {name: (reader,) for name, reader in vc.JOB_PAGES.items()}
     with ThreadPoolExecutor(len(readers)) as pool:
         futures = {pool.submit(*reader): name for name, reader in readers.items()}
@@ -502,7 +504,7 @@ def watch_boards(db):
     print(f"  {write_company_list(db)} companies in company_list")
 
 
-FIND = [("Reading Simplify and the VC job pages", find_from_links), ("Looking up companies the VCs funded", find_from_companies)]
+FIND = [("Reading Simplify, SpeedyApply and the VC job pages", find_from_links), ("Looking up companies the VCs funded", find_from_companies)]
 CHECK = [("Finding companies that moved to a new board", find_moved), ("Checking which boards have jobs for you", check_boards),
          ("Turning off copied boards", turn_off_copies), ("Adding boards to your sync", watch_boards)]
 
